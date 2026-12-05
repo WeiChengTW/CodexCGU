@@ -1,6 +1,7 @@
+import type { ReactNode } from 'react';
 import { CalendarDays } from 'lucide-react';
 import type { Course, TimeSlot } from '../types.ts';
-import type { CourseConflict as ScheduleConflict } from '../lib/schedule.ts';
+import { periodEnd, periodStart, type CourseConflict as ScheduleConflict } from '../lib/schedule.ts';
 import './PlanningPanel.css';
 
 type PlanningPanelProps = {
@@ -12,6 +13,7 @@ type PlanningPanelProps = {
   timeFilter: { day: string; period: string } | null;
   onToggleTimeFilter: () => void;
   onSelectTime: (day: number, period: number) => void;
+  summary?: ReactNode;
 };
 
 const DAYS = [
@@ -26,7 +28,7 @@ const DAYS = [
 
 function formatSlot({ day, start, end }: TimeSlot) {
   const weekday = DAYS[day - 1]?.label ?? day;
-  return `週${weekday} ${start === end ? start : `${start}–${end}`} 節`;
+  return `週${weekday} ${start === end ? start : `${start}–${end}`} 節（${periodStart(start)}–${periodEnd(end)}）`;
 }
 
 function getDayBlocks(courses: Course[], day: number) {
@@ -46,23 +48,24 @@ function getDayBlocks(courses: Course[], day: number) {
 }
 
 export default function PlanningPanel({
-  courses, activeId, onSelect, onRemove, conflicts, timeFilter, onToggleTimeFilter, onSelectTime,
+  courses, activeId, onSelect, onRemove, conflicts, timeFilter, onToggleTimeFilter, onSelectTime, summary,
 }: PlanningPanelProps) {
   const totalCredits = courses.reduce((total, course) => total + course.credits, 0);
   const requiredCredits = courses
     .filter((course) => course.category.includes('必修'))
     .reduce((total, course) => total + course.credits, 0);
   const electiveCredits = courses
-    .filter((course) => course.category === '選修')
-    .reduce((total, course) => total + course.credits, 0);
-  const generalCredits = courses
-    .filter((course) => course.category === '通識')
+    .filter((course) => course.category.includes('選修'))
     .reduce((total, course) => total + course.credits, 0);
 
   const slots = courses.flatMap((course) => course.slots);
   const firstPeriod = Math.min(1, ...slots.map((slot) => slot.start));
   const lastPeriod = Math.max(8, ...slots.map((slot) => slot.end));
   const periods = Array.from({ length: lastPeriod - firstPeriod + 1 }, (_, index) => firstPeriod + index);
+  // 第 4、5 節之間是 12:10–13:00 午休（校方不編節次），課表多插一列
+  const rowOf = (period: number) => period - firstPeriod + 2 + (period >= 5 ? 1 : 0);
+  const noonRow = rowOf(4) + 1;
+  const rowTemplate = { gridTemplateRows: `2rem repeat(${noonRow - 2}, 3.25rem) 1.5rem repeat(${periods.length - (noonRow - 2)}, 3.25rem)` };
   const days = DAYS.slice(0, timeFilter ? DAYS.length : Math.max(5, ...slots.map((slot) => slot.day)))
     .map((day) => ({ ...day, ...getDayBlocks(courses, day.value) }));
   const dayColumns = days.map(({ laneCount }) =>
@@ -82,26 +85,28 @@ export default function PlanningPanel({
         </button>
         {timeFilter && <p className="planning-filter-hint">點選一格查詢該節次的課程，再點同一格清除。</p>}
         <div className="planning-timetable-scroll" role="region" aria-label="每週節次" tabIndex={0}>
-          <div className={`planning-timetable${timeFilter ? ' is-filtering' : ''}`} style={{ gridTemplateColumns: `1.625rem ${dayColumns.join(' ')}` }}>
-            <div className="planning-day-column" aria-hidden="true">
+          <div className={`planning-timetable${timeFilter ? ' is-filtering' : ''}`} style={{ gridTemplateColumns: `3.25rem ${dayColumns.join(' ')}` }}>
+            <div className="planning-day-column" aria-hidden="true" style={rowTemplate}>
               <div className="planning-day">節</div>
-              {periods.map((period) => <div className="planning-period" key={period}>{period}</div>)}
+              {periods.map((period) => <div className="planning-period" key={period} style={{ gridRow: rowOf(period) }}><strong>{period}</strong><small>{periodStart(period)}</small><small>{periodEnd(period)}</small></div>)}
+              <div className="planning-period planning-noon" style={{ gridRow: noonRow }}><small>午休</small></div>
             </div>
             {days.map(({ value, label: dayLabel, blocks, laneCount }) => (
-                <div key={value} className="planning-day-column" style={{ gridTemplateColumns: `repeat(${timeFilter ? 1 : laneCount}, minmax(0, 1fr))` }}>
+                <div key={value} className="planning-day-column" style={{ ...rowTemplate, gridTemplateColumns: `repeat(${timeFilter ? 1 : laneCount}, minmax(0, 1fr))` }}>
                   <div className="planning-day">週{dayLabel}</div>
-                  {periods.map((period, index) => timeFilter ? (
+                  <div aria-hidden="true" className="planning-cell planning-noon" style={{ gridRow: noonRow }} />
+                  {periods.map((period) => timeFilter ? (
                     <button
                       key={period}
                       type="button"
                       className="planning-cell planning-time-choice"
-                      style={{ gridRow: index + 2 }}
+                      style={{ gridRow: rowOf(period) }}
                       aria-label={`篩選週${dayLabel}第 ${period} 節`}
                       aria-pressed={timeFilter.day === String(value) && timeFilter.period === String(period)}
                       onClick={() => onSelectTime(value, period)}
                     >{period}</button>
                   ) : (
-                    <div aria-hidden="true" key={period} className="planning-cell" style={{ gridRow: index + 2 }} />
+                    <div aria-hidden="true" key={period} className="planning-cell" style={{ gridRow: rowOf(period) }} />
                   ))}
                   {!timeFilter && blocks.map(({ course, slot, lane }) => {
                     const isActive = course.id === activeId;
@@ -114,7 +119,7 @@ export default function PlanningPanel({
                         className={`planning-block${isActive ? ' is-active' : ''}${isConflicted ? ' is-conflicted' : ''}`}
                         key={`${course.id}-${slot.start}-${slot.end}`}
                         type="button"
-                        style={{ gridColumn: lane + 1, gridRow: `${slot.start - firstPeriod + 2} / ${slot.end - firstPeriod + 3}` }}
+                        style={{ gridColumn: lane + 1, gridRow: `${rowOf(slot.start)} / ${rowOf(slot.end) + 1}` }}
                         title={label}
                         aria-label={label}
                         aria-pressed={isActive}
@@ -181,14 +186,13 @@ export default function PlanningPanel({
 
       <section className="planning-section planning-summary" aria-labelledby="planning-summary-title">
         <div className="planning-section-heading">
-          <h2 id="planning-summary-title">學分摘要</h2>
+          <h2 id="planning-summary-title">{summary ? '選完後的畢業進度' : '學分摘要'}</h2>
         </div>
-        <dl className="planning-metrics">
+        {summary ?? <dl className="planning-metrics">
           <div><dt>規劃學分</dt><dd>{totalCredits}</dd></div>
           <div><dt>必修</dt><dd>{requiredCredits}</dd></div>
           <div><dt>選修</dt><dd>{electiveCredits}</dd></div>
-          <div><dt>通識</dt><dd>{generalCredits}</dd></div>
-        </dl>
+        </dl>}
       </section>
     </aside>
   );

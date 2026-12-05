@@ -116,3 +116,9 @@ export function filterCourses(courses: Course[], filters: CourseFilters): Course
     return hasMatchingSlot(course, filters)
   })
 }
+
+// 長庚節次（校方 API PTIMELIST 實測）：1–4 節 08:10 起，12:10 午休不編號，第 5 節 13:10 … 第 13 節 21:10
+const hour = (period: number) => period + (period <= 4 ? 7 : 8)
+const pad = (value: number) => String(value).padStart(2, '0')
+export const periodStart = (period: number) => `${pad(hour(period))}:10`
+export const periodEnd = (period: number) => `${pad(hour(period) + 1)}:00`

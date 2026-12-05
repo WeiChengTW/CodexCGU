@@ -62,8 +62,8 @@
 
 .planning-day-column {
   display: grid;
-  grid-template-rows: 1.625rem;
-  grid-auto-rows: 2.375rem;
+  grid-template-rows: 2rem;
+  grid-auto-rows: 3.25rem;
   min-width: 0;
 }
 
@@ -91,8 +91,13 @@
 
 .planning-period {
   background: var(--planning-paper);
+  flex-direction: column;
   font-family: "JetBrains Mono", "SFMono-Regular", monospace;
+  line-height: 1.1;
 }
+
+.planning-period strong { color: var(--planning-ink, inherit); font-size: 11px; }
+.planning-period small { font-size: 9px; }
 
 .planning-cell {
   background: #fffdf9;
@@ -166,13 +171,18 @@
 }
 
 .planning-block span {
-  font-size: 12px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  display: -webkit-box;
+  font-size: 13px;
   font-weight: 800;
+  line-height: 1.2;
+  white-space: normal;
 }
 
 .planning-block small {
   font-family: "JetBrains Mono", "SFMono-Regular", monospace;
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .planning-block:hover {
@@ -382,4 +392,13 @@
   .planning-block {
     transition: none;
   }
+}
+
+.planning-noon {
+  align-items: center;
+  background: repeating-linear-gradient(135deg, var(--planning-paper) 0 6px, #fdf1dc 6px 12px);
+  color: var(--planning-muted);
+  display: flex;
+  font-size: 10px;
+  justify-content: center;
 }

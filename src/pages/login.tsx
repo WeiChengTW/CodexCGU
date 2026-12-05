@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ArrowLeft, ExternalLink, LogIn } from 'lucide-react'
+import { ExternalLink, LogIn } from 'lucide-react'
+import AppHeader from '../components/AppHeader.tsx'
 import type { ProfileOptions, StudentProfile, SyncState } from '../sync-types.ts'
 
 async function request<T>(action: string, body?: Record<string, unknown>): Promise<T> {
@@ -50,7 +51,10 @@ export default function Login() {
     setPending(true)
     setError('')
     try {
-      setSync(await request<SyncState>(action, body))
+      const state = await request<SyncState>(action, body)
+      // 學籍條件存好就算登入完成，回首頁
+      if (action === 'profile') return window.location.assign('/')
+      setSync(state)
     } catch (cause) {
       setError(cause instanceof Error && cause.name !== 'SyntaxError' ? cause.message : '同步服務無法使用。請用 npm run dev 開啟本機網站。')
     } finally {
@@ -64,19 +68,14 @@ export default function Login() {
     const profile: StudentProfile = {
       entryYear: Number(fields.get('year')),
       departmentId: Number(fields.get('department')),
-      honors: fields.get('honors') === 'yes',
+      honors: fields.has('honors'),
     }
     void submit('profile', profile)
   }
 
   return (
     <div className="app-shell">
-      <header className="app-header">
-        <a className="brand" href="/" aria-label="CGU 選課規劃首頁">
-          <span className="brand-mark" aria-hidden="true">CGU</span>
-          <span><strong>選課規劃</strong><small>長庚大學</small></span>
-        </a>
-      </header>
+      <AppHeader />
       <main className="login-main">
         <section className="login-panel" aria-labelledby="login-title">
           <h1 id="login-title">登入並同步修課紀錄</h1>
@@ -93,24 +92,29 @@ export default function Login() {
           {sync?.status === 'complete' && (options ? (
             <form className="profile-form" onSubmit={saveProfile}>
               <h2>確認學籍條件</h2>
-              <label>入學年度<select name="year" required defaultValue={sync.profile?.entryYear ?? ''}>
+              <p>請確認入學年度及系所，有誤時可直接更改。</p>
+              <label>入學年度<select name="year" required defaultValue={sync.profile?.entryYear ?? sync.suggestedProfile?.entryYear ?? ''}>
                 <option value="">請選擇入學年度</option>
                 {options.years.map((year) => <option key={year} value={year}>{year} 學年度</option>)}
               </select></label>
-              <label>系所<select name="department" required defaultValue={sync.profile?.departmentId ?? ''}>
+              <label>系所<select name="department" required defaultValue={sync.profile?.departmentId ?? sync.suggestedProfile?.departmentId ?? ''}>
                 <option value="">請選擇系所</option>
                 {options.departments.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
               </select></label>
-              <label>榮譽學程<select name="honors" required defaultValue={sync.profile ? (sync.profile.honors ? 'yes' : 'no') : ''}>
-                <option value="">請選擇</option><option value="yes">有修讀</option><option value="no">未修讀</option>
-              </select></label>
+              <label className="profile-checkbox"><input name="honors" type="checkbox" defaultChecked={sync.profile?.honors} />有修讀榮譽學程</label>
               <button className="login-primary" type="submit" disabled={pending}>儲存學籍條件</button>
+              {sync.profile && sync.importedFromYear && sync.profile.entryYear !== sync.importedFromYear && (
+                <button className="filter-toggle" type="button" disabled={pending}
+                  onClick={() => void submit('start', { entryYear: sync.profile?.entryYear })}>
+                  依更正後的入學年度重新同步
+                </button>
+              )}
             </form>
           ) : <p role="alert">無法載入學籍選項。請確認課程資料庫已放入專案，然後重新整理。</p>)}
           {error && <p role="alert">{error}</p>}
           <div className="login-demo">
+            <a href="/plan">不登入，先排課表、模擬選課</a>
             <a href="https://catalog.cgu.edu.tw/stucourse" target="_blank" rel="noopener noreferrer">直接查看校方修課頁<ExternalLink size={15} aria-hidden="true" /><span className="sr-only">（另開分頁）</span></a>
-            <a href="/"><ArrowLeft size={16} aria-hidden="true" />返回示範選課</a>
           </div>
         </section>
       </main>

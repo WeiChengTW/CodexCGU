@@ -1,91 +1,26 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { courses } from '../data/courses.ts'
-import {
-  filterCourses,
-  getConflicts,
-  getCourseConflicts,
-} from './schedule.ts'
+import { filterCourses, getConflicts, getCourseConflicts, periodEnd, periodStart } from './schedule.ts'
+import type { Course } from '../types.ts'
 
-test('detects one overlap for two courses sharing Friday periods', () => {
-  const first = courses.find((course) => course.id === 'cs2101')!
-  const second = courses.find((course) => course.id === 'cm2203')!
+const course = (id: string, slots: Course['slots'], instructor = ''): Course =>
+  ({ id, code: id, name: id, instructor, department: '資工系', year: 2, category: '系定必修', credits: 3, location: '', slots })
+const empty = { query: '', department: '', category: '', year: '', credits: '', day: '', period: '' }
 
-  const conflicts = getConflicts([first, second])
-
-  assert.deepEqual(conflicts, [
-    {
-      first,
-      second,
-      overlap: { day: 5, start: 3, end: 4 },
-    },
-  ])
+test('reports each distinct overlap once, ignoring the same course twice', () => {
+  const first = course('a', [{ day: 2, start: 3, end: 4 }, { day: 4, start: 5, end: 6 }])
+  const second = course('b', [{ day: 2, start: 4, end: 5 }, { day: 4, start: 5, end: 5 }])
+  assert.deepEqual(getConflicts([first, second, first]).map((conflict) => conflict.overlap), [{ day: 2, start: 4, end: 4 }, { day: 4, start: 5, end: 5 }])
+  assert.deepEqual(getCourseConflicts(first, [course('c', [{ day: 5, start: 3, end: 4 }])]), [])
 })
 
-test('does not flag courses on different weekdays', () => {
-  const first = courses.find((course) => course.id === 'cs2101')!
-  const second = courses.find((course) => course.id === 'cs3204')!
-
-  assert.deepEqual(getCourseConflicts(first, [second]), [])
+test('filters by keyword and by weekday and period on the same slot', () => {
+  const courses = [course('a', [{ day: 4, start: 5, end: 6 }], 'WANG 王'), course('b', [{ day: 2, start: 5, end: 5 }])]
+  assert.deepEqual(filterCourses(courses, { ...empty, query: 'wang' }).map(({ id }) => id), ['a'])
+  assert.deepEqual(filterCourses(courses, { ...empty, day: '4', period: '5' }).map(({ id }) => id), ['a'])
+  assert.deepEqual(filterCourses(courses, { ...empty, day: '2', period: '6' }), [])
 })
 
-test('returns each distinct overlap for multi-slot courses without duplicate pairs', () => {
-  const first = {
-    ...courses.find((course) => course.id === 'cs3204')!,
-    slots: [
-      { day: 2, start: 3, end: 4 },
-      { day: 4, start: 5, end: 6 },
-    ],
-  }
-  const second = {
-    ...courses.find((course) => course.id === 'ge1102')!,
-    slots: [
-      { day: 2, start: 4, end: 5 },
-      { day: 4, start: 5, end: 5 },
-    ],
-  }
-
-  const conflicts = getConflicts([first, second])
-
-  assert.deepEqual(conflicts.map((conflict) => conflict.overlap), [
-    { day: 2, start: 4, end: 4 },
-    { day: 4, start: 5, end: 5 },
-  ])
-})
-
-test('ignores a course compared with itself and duplicate ids', () => {
-  const first = courses.find((course) => course.id === 'cs2101')!
-  const second = courses.find((course) => course.id === 'cm2203')!
-
-  assert.deepEqual(getConflicts([first, first]), [])
-  assert.deepEqual(getConflicts([first, second, first]), getConflicts([first, second]))
-})
-
-test('filters keyword case-insensitively across code name and instructor', () => {
-  const result = filterCourses(courses, {
-    query: 'WANG',
-    department: '',
-    category: '',
-    year: '',
-    credits: '',
-    day: '',
-    period: '',
-  })
-
-  assert.ok(result.some((course) => course.instructor.includes('王')))
-})
-
-test('requires weekday and period filters to match one same slot', () => {
-  const filters = {
-    query: '',
-    department: '',
-    category: '',
-    year: '',
-    credits: '',
-    day: '4',
-    period: '5',
-  }
-
-  assert.deepEqual(filterCourses(courses, filters).map((course) => course.id), ['cs3204'])
-  assert.deepEqual(filterCourses(courses, { ...filters, day: '2' }), [])
+test('period times skip the unnumbered noon break', () => {
+  assert.deepEqual([1, 4, 5, 13].map((period) => `${periodStart(period)}-${periodEnd(period)}`), ['08:10-09:00', '11:10-12:00', '13:10-14:00', '21:10-22:00'])
 })

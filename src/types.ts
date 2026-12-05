@@ -1,4 +1,4 @@
-export type CourseCategory = '系定必修' | '校定必修' | '選修' | '通識'
+export type CourseCategory = string
 
 export type TimeSlot = {
   day: number

@@ -28,7 +28,8 @@ test('selects exact cohort and separates actual from projected credits', () => {
   const result = evaluate(rules, profile, [{ name: '必修甲', code: 'R1', departmentId: 1, credits: 3, term: '115-1' }], '115-1');
   assert.equal(result.program.entryYear, 115);
   assert.equal(result.numeric.find((row) => row.key === 'required').earned, 80);
-  assert.equal(result.numeric.find((row) => row.key === 'required').projected, 83);
+  assert.equal(result.numeric.find((row) => row.key === 'required').projected, 82);
+  assert.equal(result.numeric.find((row) => row.key === 'total').projected, 102);
   assert.equal(result.numeric.find((row) => row.key === 'required').missing, 2);
 });
 
@@ -489,4 +490,105 @@ test('track counts and its named course remain separate when the catalog lacks t
   assert.equal(analysis.specialization.gate.status, 'met');
   assert.equal(analysis.specialization.gate.requiredCourse, '物理冶金');
   assert.equal(analysis.specialization.gate.requiredCourseStatus, 'unknown');
+});
+
+test('William course-name normalization and an exact required alias apply to approved transfer credits', () => {
+  const required = { ...transcriptRules.courses[0], name: '臺灣物理(1)', code: null };
+  const data = { ...transcriptRules, courses: [required] };
+  const row = { ...requiredRow, name: '台灣物理學（１）', code: 'TRANSFER', credits: 2,
+    kind: 'transfer', passed: true, recognized: true };
+  const result = analyzeTranscript(data, profile, { complete: true, rows: [row] });
+  assert.equal(result.completed.required, 2);
+  assert.equal(result.completed.total, 2);
+  assert.equal(result.completedCourses[0].name, required.name);
+  const wrongPart = analyzeTranscript(data, profile, { complete: true, rows: [{ ...row, name: '台灣物理學（２）' }] });
+  assert.equal(wrongPart.completed.required, null);
+});
+
+test('recognized outside electives and overflow respect the SQLite cap and do not add credits twice', () => {
+  const campusCourse = (name, category) => ({
+    ...transcriptRules.courses[2], name, category, code: null, credits: 3, providerName: '化工與材料工程學系',
+  });
+  const internal = campusCourse('本系課', '系選修');
+  const shared = campusCourse('學院共構課', '學院共構');
+  const outside = { ...campusCourse('跨系課', '系選修'), departmentId: 2, providerName: '材料系' };
+  const data = { ...transcriptRules, programs: [{ ...transcriptRules.programs[0],
+    requirements: { total: 11, required: 0, elective: 4, general: 6 },
+    rules: [{ key: 'external_elective_max', credits: 1 }, { key: 'own_elective_min', credits: 2 }],
+  }], courses: [internal, shared, outside], general: [{ entryYear: 115, requirements: [
+    { key: 'english', credits: 2 }, { key: 'core', credits: 2 }, { key: 'multi', credits: 2 },
+  ] }] };
+  const history = { complete: true, rows: [internal, shared, outside].map((course) => ({
+    name: course.name, departmentName: course.providerName, term: '115-1', credits: 3, passed: true,
+  })) };
+  const result = analyzeTranscript(data, profile, history);
+  assert.equal(result.completed.elective, 4);
+  assert.equal(result.completed.external_elective, 1);
+  assert.equal(result.completed.department_elective, 3);
+  assert.equal(result.completed.free, 1);
+  assert.equal(result.completed.total, 5);
+  assert.equal(result.overflowCredits.reduce((sum, item) => sum + item.credits, 0), 4);
+  const progress = evaluate(data, { ...profile, completed: result.completed }, [], '115-1');
+  assert.equal(progress.numeric.find((item) => item.key === 'external_elective').maximum, true);
+  assert.equal(progress.numeric.find((item) => item.key === 'department_elective').status, 'met');
+});
+
+test('automatic domain assignments use typed SQLite rules and respect manual changes', () => {
+  const fields = ['資訊系統設計', '資訊應用技術', '計算機網路技術', '人工智慧'];
+  const courses = [...majorRules.courses,
+    majorRecord('系統基礎', fields[0], 12),
+    majorRecord('網路基礎', fields[2], 9),
+  ];
+  const program = { ...majorRules.programs[0], requirements: { total: 128, required: 64, elective: 39, general: 25 }, rules: [
+    ...fields.map((threshold) => ({ key: 'elective_domain', threshold })),
+    { key: 'elective_domain_min_count', credits: 2 },
+    { key: 'elective_domain_min_credits', credits: 12 },
+  ] };
+  const data = { ...majorRules, programs: [program], courses };
+  const history = { complete: true, rows: majorRows([courses[4], courses.at(-1), courses.at(-2)]) };
+  const result = analyzeTranscript(data, majorProfile, history);
+  assert.equal(result.completed.elective, 24);
+  assert.equal(result.specialization.gate.status, 'met');
+  const [allocation] = result.specialization.allocations;
+  assert.equal(allocation.selected, fields[2]);
+  assert.equal(allocation.automatic, true);
+  const overridden = analyzeTranscript(data, { ...majorProfile, domainAllocations: { [allocation.id]: fields[0] } }, history);
+  assert.equal(overridden.specialization.gate.status, 'missing');
+  assert.equal(overridden.specialization.domains[0].earned, 15);
+  assert.equal(overridden.specialization.domains[2].earned, 9);
+});
+
+test('approved AI waivers satisfy GE while leaving the same earned credit in the graduation total once', () => {
+  const course = { ...transcriptRules.courses[0], name: 'AI程式語言', credits: 2 };
+  const data = { ...transcriptRules, courses: [course], programs: [{
+    ...transcriptRules.programs[0], rules: [
+      { key: 'general_course_waiver', credits: 1, threshold: 'AI程式語言→人工智慧概論' },
+    ],
+  }], general: [{ entryYear: 115, requirements: [{ key: 'computing_required_ai', credits: 1, description: '人工智慧概論' }] }] };
+  const row = { ...requiredRow, name: 'ＡＩ程式語言', credits: 2 };
+  const result = analyzeTranscript(data, profile, { complete: true, rows: [row] });
+  assert.equal(result.completed.required, 2);
+  assert.equal(result.completed.general, 1);
+  assert.equal(result.completed.total, 2);
+  assert.equal(result.completed.multi_computing, 0);
+  const progress = evaluate(data, { ...profile, completed: result.completed, completedCourses: result.completedCourses }, [], '115-1');
+  assert.equal(progress.manual.find((item) => item.key === 'computing_required_ai').status, 'met');
+});
+
+test('honors English can be repeated across terms and honors substitution does not invent a new multi domain', () => {
+  const english = { name: '英文專修學習', credits: 6, category: 'common_required', providerType: 'honors' };
+  const forum = { name: '青年領袖論壇', credits: 2, category: 'common_required', providerType: 'honors' };
+  const data = { ...transcriptRules, courses: [...transcriptRules.courses, english, forum],
+    honors: [{ entryYear: 115, programName: '榮譽學程', courses: [english, forum] }] };
+  const result = analyzeTranscript(data, { ...profile, honors: true }, { complete: true, rows: [
+    { ...requiredRow, name: english.name, code: 'HN0003', term: '114-1', credits: 1 },
+    { ...requiredRow, name: english.name, code: 'HN0003', term: '114-2', credits: 1 },
+    { ...requiredRow, name: forum.name, code: 'HN0004', credits: 2 },
+  ] });
+  assert.equal(result.completed.english, 2);
+  assert.equal(result.completed.multi_substitution, 2);
+  assert.equal(result.completed.total, 4);
+  const progress = evaluate(data, { ...profile, completed: result.completed }, [], '115-1');
+  assert.equal(progress.numeric.find((item) => item.key === 'multi').earned, 2);
+  assert.equal(progress.numeric.find((item) => item.key === 'multi_minimum').earned, 0);
 });

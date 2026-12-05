@@ -6,7 +6,7 @@
   "use strict";
 
   const tidy = (value) => String(value ?? "").normalize("NFKC").trim();
-  const normalized = (value) => tidy(value).replace(/\s+/g, "").toLowerCase();
+  const normalized = (value) => tidy(value).replace(/\s+/g, "").replace(/台/g, "臺").toLowerCase();
   const HEADINGS = {
     year: ["年", "學年", "學年度", "year"],
     semester: ["學期", "semester"],
@@ -48,13 +48,16 @@
       const year = get("year");
       const semester = get("semester");
       const term = /^\d{2,3}$/.test(year) && /^[123]$/.test(semester) ? `${year}-${semester}` : "";
-      const credits = amount(get(creditsKey));
+      const displayedCredit = get(creditsKey);
+      const credits = amount(displayedCredit);
       const record = { code, name, term, credits };
       if (transfer) {
         const status = normalized(get("approval"));
-        if (/^(已核准|核准|通過|approved|yes|y|true)$/.test(status)) {
-          result.rows.push({ ...record, kind: "transfer", status: "approved", passed: true, recognized: true });
-        } else if (!/^(未核准|未通過|不核准|駁回|rejected|denied|no|n|false)$/.test(status)) {
+        const approved = amount(status) ?? (/^(已核准|核准|通過|approved|yes|y|true)$/.test(status) ? credits : null);
+        if (approved > 0) result.rows.push({
+          ...record, credits: approved, kind: "transfer", status: "approved", passed: true, recognized: true,
+        });
+        else if (approved === null && !/^(未核准|未通過|不核准|駁回|rejected|denied|no|n|false)$/.test(status)) {
           result.rows.push({ ...record, kind: "transfer", status: "unconfirmed" });
         }
         continue;
@@ -62,7 +65,11 @@
       const grade = normalized(get("score"));
       if (credits > 0) record.passed = true;
       else if (/^(p|pass|passed|通過|及格|合格)$/.test(grade) && credits === 0) record.passed = true;
-      else if (credits === 0 && /^(f|fail|failed|未通過|不及格|不合格|退選|停修)$/.test(grade)) record.passed = false;
+      else if (/^(f|fail|failed|未通過|不及格|不合格|退選|停修)$/.test(grade) ||
+          (displayedCredit === "--" && /^\d+(?:\.\d+)?$/.test(grade))) {
+        record.credits = 0;
+        record.passed = false;
+      }
       result.rows.push(record);
     }
     return result;

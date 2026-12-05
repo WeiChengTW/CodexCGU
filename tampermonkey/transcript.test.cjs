@@ -41,6 +41,23 @@ test("rejects a table without the earned credit label instead of treating regist
   assert.equal(readPage({ querySelector: () => grades }), null);
 });
 
+test("reads the numeric approved transfer amount and ignores failed grades with a dash", () => {
+  const grades = table(["學年", "學期", "科目代號", "課程名稱", "成績", "實得學分"], [
+    ["114", "1", "IT1018", "離散數學", "53", "--"],
+  ]);
+  const transfers = table(["學年", "學期", "科目代號", "課程名稱", "學分", "核准"], [
+    ["114", "1", "CE1001", "微積分(1)", "3", "２"],
+    ["114", "1", "CE1002", "普通物理(1)", "3", "0"],
+  ]);
+  const record = readPage({ querySelector: (selector) => selector.includes("#tab0") ? grades : transfers });
+  assert.equal(record.complete, true);
+  assert.equal(record.rows.length, 2);
+  assert.equal(record.rows[0].passed, false);
+  assert.equal(record.rows[0].credits, 0);
+  assert.equal(record.rows[1].recognized, true);
+  assert.equal(record.rows[1].credits, 2);
+});
+
 test("uses only a unique historical provider matching term, code, title and credits", async () => {
   const record = { rows: [{ code: "GE001", name: "藝術 概論", term: "114-1", credits: 2, passed: true }] };
   const seen = [];

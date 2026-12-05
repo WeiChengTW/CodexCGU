@@ -14,8 +14,11 @@
   const MULTI_DOMAINS = ["multi_humanities_arts", "multi_social_sciences", "multi_natural_sciences", "multi_computing", "cross_domain"];
   const DOMAIN_KEYS = new Set([...CORE_DOMAINS, ...MULTI_DOMAINS]);
   const PRIMARY_LABELS = { total: "畢業總學分", required: "系必修學分", elective: "選修學分", general: "通識學分" };
-  const BASELINE_KEYS = [...Object.keys(PRIMARY_LABELS), "department_elective", ...DOMAIN_KEYS, "english", "whole_person"];
-  const AGGREGATE_KEYS = new Set(["graduation_credits", "required_credits", "elective_credits", "general_education_credits", "department_elective_minimum"]);
+  const BASELINE_KEYS = [...Object.keys(PRIMARY_LABELS), "department_elective", "external_elective", "free", "multi_substitution", "honors_advanced",
+    ...DOMAIN_KEYS, "english", "whole_person"];
+  const AGGREGATE_KEYS = new Set(["graduation_credits", "required_credits", "elective_credits", "general_education_credits",
+    "department_elective_minimum", "own_elective_min", "external_elective_max", "other_department_elective_limit",
+    "elective_domain", "elective_domain_min_count", "elective_domain_min_credits"]);
   const GE_NAMES = new Set(["通識中心", "通識教育中心", "通識教育", "GeneralEducationCenter", "CenterforGeneralEducation"]);
   const DEPARTMENT_ALIASES = new Map(Object.entries({
     化材系: "化工與材料工程學系", 機械系: "機械工程學系", 醫工系: "生物醫學工程學系", 資工系: "資訊工程學系",
@@ -31,8 +34,9 @@
   const PROGRAMMING_HEALTH = "健康應用之程式語言";
   const AI = "人工智慧概論";
   const REQUIRED_COMPUTING = new Set([AI, PROGRAMMING_MEDICAL, PROGRAMMING_HEALTH]);
+  const NON_GRADUATION_ELECTIVE = /^(?:體育|全民國防教育|軍訓|軍事訓練)/;
   const TRANSCRIPT_GE_KEYS = [...DOMAIN_KEYS, "english", "whole_person"];
-  const GE_CREDIT_KEYS = ["total", "general", ...TRANSCRIPT_GE_KEYS];
+  const GE_CREDIT_KEYS = ["total", "general", "free", "multi_substitution", ...TRANSCRIPT_GE_KEYS];
   const ACCEPTED_STATUS = new Set(["passed", "pass", "及格", "通過", "合格", "已通過", "已抵免", "已採認", "recognized", "transferred"]);
   const EXCLUDED_STATUS = new Set([
     "failed", "fail", "不及格", "未通過", "不合格", "withdrawn", "withdraw", "停修", "退選", "撤選",
@@ -55,7 +59,7 @@
   };
 
   function text(value) { return String(value == null ? "" : value).trim(); }
-  function normalize(value) { return text(value).replace(/\s+/g, "").replace(/[（]/g, "(").replace(/[）]/g, ")"); }
+  function normalize(value) { return text(value).normalize("NFKC").replace(/\s+/g, "").replace(/台/g, "臺"); }
   function finite(value) { return (typeof value === "number" || (typeof value === "string" && value.trim() !== "")) && Number.isFinite(Number(value)) && Number(value) >= 0; }
   function numeric(value) { return finite(value) ? Number(value) : null; }
   function array(value) { return Array.isArray(value) ? value : []; }
@@ -89,7 +93,19 @@
     return array(rules && rules.general).find((item) => String(item.entryYear) === String(profile && profile.entryYear)) || null;
   }
 
-  function requirementRows(program, general) {
+  function creditRule(program, ...keys) {
+    const records = array(program?.rules);
+    for (const key of keys) {
+      const matches = records.filter((rule) => rule.key === key);
+      if (!matches.length) continue;
+      const credits = new Set(matches.map((rule) => numeric(rule.credits)).filter((value) => value !== null));
+      return credits.size === 1 ? { ...matches[0], credits: credits.values().next().value } : null;
+    }
+    return null;
+  }
+
+  function requirementRows(context) {
+    const { program, general, honorsAdvancedTarget, honors } = context;
     const rows = [];
     const programRequirements = (program && program.requirements) || {};
     const generalRequirements = array(general && general.requirements);
@@ -99,13 +115,26 @@
       rows.push({ key, label, target, unit: "學分", source: firstSource(program) });
       used.add(key);
     });
-    const electiveMinimum = array(program?.rules).find((rule) =>
-      rule.key === "department_elective_minimum" && numeric(rule.credits) !== null,
-    );
+    const electiveMinimum = creditRule(program, "own_elective_min", "department_elective_minimum");
     if (electiveMinimum) rows.push({
       key: "department_elective", label: "系內選修最低學分", target: numeric(electiveMinimum.credits),
       unit: "學分", source: firstSource(electiveMinimum, program),
     });
+    const external = creditRule(program, "external_elective_max", "other_department_elective_limit");
+    if (external) rows.push({
+      key: "external_elective", label: "他系選修（採認上限）", target: external.credits, maximum: true,
+      unit: "學分", source: firstSource(external, program),
+    });
+    if (honorsAdvancedTarget != null) rows.push({
+      key: "honors_advanced", label: "榮譽學程進階專業", target: honorsAdvancedTarget,
+      unit: "學分", source: firstSource(honors),
+    });
+    const totals = ["total", "required", "elective", "general"].map((key) => numeric(programRequirements[key]));
+    if (totals.every((value) => value !== null)) {
+      const [total, required, elective, general] = totals;
+      const free = Number((total - required - elective - general).toFixed(6));
+      if (free > 0) rows.push({ key: "free", label: "自由學分", target: free, unit: "學分", source: firstSource(program) });
+    }
     generalRequirements.forEach((rule) => {
       const key = rule.key;
       const target = numeric(rule.credits);
@@ -175,9 +204,16 @@
     const candidates = array(rules && rules.courses);
     const name = normalize(course && course.name);
     const code = normalize(course.code || course.callId || course.courseCode).toUpperCase();
+    const knownProvider = course.departmentId != null || Boolean(course.departmentName);
+    const knownExternal = context.program && context.program.coverage !== "missing" && knownProvider &&
+      (normalize(course.courseType).includes("選修") || course.courseType === "elective");
     const matches = candidates.filter((record) => {
       const isGen = isGeneral(record);
-      if (isGen ? !recordMatchesTerm(record, term) : !ownsDepartment(record, context)) return false;
+      if (isGen ? !recordMatchesTerm(record, term) : !ownsDepartment(record, context)) {
+        if (isGen || !knownExternal || record.providerType !== "department" || record.departmentId == null ||
+            String(record.departmentId) === String(context.profile.departmentId) ||
+            (record.academicYear != null && !recordMatchesTerm(record, term))) return false;
+      }
       if (!name || normalize(record.name) !== name || restricted(record, context)) return false;
       const recordCode = normalize(record.code).toUpperCase();
       if (code && recordCode && code !== recordCode) return false;
@@ -191,7 +227,16 @@
       return true;
     });
     const matchesByCode = code ? matches.filter((item) => normalize(item.code).toUpperCase() === code) : [];
-    const records = matchesByCode.length ? matchesByCode : matches;
+    let records = matchesByCode.length ? matchesByCode : matches;
+    const ownRecords = records.filter((record) => isGeneral(record) || ownsDepartment(record, context));
+    if (ownRecords.length) records = ownRecords;
+    else if (records.length && knownExternal) {
+      const credits = numeric(course.credits);
+      records = records.filter((record) => numeric(record.credits) === credits);
+      if (new Set(records.map((record) => String(record.departmentId))).size !== 1) return [];
+      return records.map((record) => ({ ...record, requirement: "elective",
+        category: isRecognizedCollegeCourse(context, name) ? "系選修" : "他系選修" }));
+    }
     const distinct = new Set(records.map((record) => JSON.stringify(
       [isGeneral(record), isGeneral(record) ? record.category : "", record.requirement, numeric(record.credits)],
     )));
@@ -207,7 +252,12 @@
 
   function countsAsOwnElective(record) {
     return departmentBucket(record) === "elective" &&
+      !NON_GRADUATION_ELECTIVE.test(normalize(record.name)) &&
       !/共構|外系|他系|跨系|跨院|自由選修/.test(normalize(record.category));
+  }
+
+  function externalElective(record) {
+    return departmentBucket(record) === "elective" && /共構|外系|他系|跨系|跨院/.test(normalize(record.category));
   }
 
   function graduationContext(rules, profile) {
@@ -218,34 +268,79 @@
       general: selectGeneral(rules, safeProfile),
       department: array(rules?.departments).find((item) => String(item.id) === String(safeProfile.departmentId)),
     };
+    context.externalMax = creditRule(context.program, "external_elective_max", "other_department_elective_limit")?.credits ?? null;
+    const generalRules = array(context.general?.requirements);
+    const thresholds = Object.fromEntries(generalRules.map((rule) => [rule.key, numeric(rule.credits)]));
+    context.waivers = array(context.program?.rules).flatMap((rule) => {
+      if (rule.key !== "general_course_waiver" || !(numeric(rule.credits) > 0)) return [];
+      const [from, to] = text(rule.threshold).split("→").map(normalize);
+      return from && REQUIRED_COMPUTING.has(to) ? [{ from, to, credits: Number(rule.credits) }] : [];
+    });
+    context.honors = array(rules?.honors).find((item) => String(item.entryYear) === String(safeProfile.entryYear));
+    const honorsMatches = array(context.honors?.requirements).filter((item) => item.key === "advanced_professional");
+    const honorsTargets = new Set(honorsMatches.map((item) => numeric(item.credits)).filter((value) => value !== null));
+    context.honorsAdvancedTarget = safeProfile.honors && honorsTargets.size === 1 ? honorsTargets.values().next().value : null;
+    const combination = ["english", "core", "multi"].map((key) => thresholds[key]);
+    const programTotals = ["total", "required", "elective", "general"].map((key) => numeric(context.program?.requirements?.[key]));
+    if (combination.every((value) => value !== null) && programTotals.every((value) => value !== null)) {
+      const [total, required, elective, general] = programTotals;
+      if (total >= required + elective + general) {
+        context.creditCaps = {
+          total, required, elective, general, free: total - required - elective - general,
+          english: thresholds.english, whole_person: thresholds.whole_person,
+          core: thresholds.core, core_arts_humanities: thresholds.core_arts_credits,
+          core_civic_social: thresholds.core_civic_credits, multi: thresholds.multi,
+        };
+      }
+    }
     context.major = majorDefinition(rules, context);
     return context;
   }
 
+  function applyWaivers(context, courses, previous = []) {
+    const covered = new Set([...courses, ...previous].map((course) => normalize(course.name)));
+    const earned = new Set(courses.filter((course) => course.category === "required").map((course) => normalize(course.name)));
+    const settled = new Set(previous.map((course) => normalize(course.waivedCourse)).filter(Boolean));
+    return context.waivers.filter((waiver) => {
+      if (!earned.has(waiver.from) || covered.has(waiver.to) || settled.has(waiver.to)) return false;
+      covered.add(waiver.to);
+      return true;
+    });
+  }
+
   function majorCategory(value, names) {
     const label = normalize(value).replace(/^(?:三大領域專業選修|選修)/, "");
-    return names.includes(label) ? label : "";
+    if (names.includes(label)) return [label];
+    const combined = names.filter((name) => label.includes(name));
+    return combined.length > 1 && !/共構|外系|他系/.test(label) ? combined : [];
   }
 
   function majorDefinition(rules, context) {
     const name = departmentName(context.department?.name);
-    const fields = MAJOR_FIELDS[name];
     const program = context.program;
+    const typed = array(program?.rules).filter((item) => item.key === "elective_domain");
+    const typedFields = unique(typed.map((item) => normalize(item.threshold)));
+    const fields = typedFields.length ? typedFields : MAJOR_FIELDS[name];
     if (!fields || !program || program.coverage === "missing") return null;
     const choices = array(program.rules).filter((item) => item.key === "major_field_distribution");
     const descriptions = unique(choices.map((item) => item.description));
-    if (descriptions.length !== 1) return null;
-    const description = descriptions[0];
+    const minimumFields = creditRule(program, "elective_domain_min_count")?.credits;
+    const fieldCredits = creditRule(program, "elective_domain_min_credits")?.credits;
+    const typedRule = typedFields.length > 0 && Number.isInteger(minimumFields) && minimumFields > 0 &&
+      minimumFields <= fields.length && fieldCredits > 0;
+    if (!typedRule && descriptions.length !== 1) return null;
+    const description = descriptions[0] || `至少修滿 ${minimumFields} 個專業選修領域，每個領域至少 ${fieldCredits} 學分。`;
+    const scope = JSON.stringify([String(program.departmentId), String(program.entryYear), program.programName]);
     const curriculum = array(rules?.courses).filter((record) => record.programName === program.programName &&
       ownsDepartment(record, context) && countsAsOwnElective(record));
-    const covered = new Set(curriculum
-      .map((record) => majorCategory(record.category, fields)).filter(Boolean));
-    const sources = mergeSources(...choices, program);
+    const covered = new Set(curriculum.flatMap((record) => majorCategory(record.category, fields)));
+    const sources = mergeSources(...typed, ...choices, program);
     if (!covered.size) return null;
     const result = {
       fields, covered, sources, description,
-      scope: JSON.stringify([String(program.departmentId), String(program.entryYear), program.programName]),
+      scope,
     };
+    if (typedRule) return { ...result, perField: fieldCredits, minimumFields, autoAllocation: true };
     const wording = normalize(description);
     const perField = wording.match(/每(?:個選定)?領域至少(?:修滿)?(\d+)學分/);
     if (/四(?:大|個)?領域(?:中)?選二/.test(wording) && perField) {
@@ -258,7 +353,8 @@
         ? { fields: ["綠色製程", "生化科技"], courseName: "單元操作與輸送現象(3)" }
         : track === "材料工程組" ? { fields: ["材料科技"], courseName: "物理冶金" } : null;
       if (trackRule) trackRule.namedCourseCovered = curriculum.some((record) =>
-        normalize(record.name) === normalize(trackRule.courseName) && trackRule.fields.includes(majorCategory(record.category, fields)));
+        normalize(record.name) === normalize(trackRule.courseName) &&
+        majorCategory(record.category, fields).some((field) => trackRule.fields.includes(field)));
       return { ...result, trackRule, trackRequired: true };
     }
     return result;
@@ -268,8 +364,8 @@
     if (!context.major || !ownElective) return {};
     const labels = array(records).filter((record) => record.programName === context.program.programName)
       .map((record) => normalize(record.category));
-    const domains = unique(labels.map((label) => majorCategory(label, context.major.fields)));
-    const unclear = labels.some((label) => !majorCategory(label, context.major.fields) &&
+    const domains = unique(labels.flatMap((label) => majorCategory(label, context.major.fields)));
+    const unclear = labels.some((label) => !majorCategory(label, context.major.fields).length &&
       !/^(?:核心選修|共同選修|系選修|選修|專業選修|選修學院共構課程|院共構課程)$/.test(label));
     return { domains, domainMatchUnclear: !labels.length || unclear };
   }
@@ -286,6 +382,64 @@
       ...base, earned, completedLowerBound: lower, projected, projectedLowerBound: projectedLower,
       missing, projectedMissing, status: statusFrom(null, missing, base.key),
     };
+  }
+
+  // Use William's ordering: maximize completed fields, then minimize their total shortfall.
+  function assignMajorDomains(selection, definition) {
+    const pending = selection.allocations.filter((item) => !item.selected);
+    if (!pending.length) return;
+    const totals = new Map(definition.fields.map((field) => [field,
+      (selection.records.get(field) || []).reduce((sum, item) => sum + item.credits, 0),
+    ]));
+    const change = (field, credits) => totals.set(field, totals.get(field) + credits);
+    const score = () => [...totals.values()].sort((a, b) => b - a).slice(0, definition.minimumFields)
+      .reduce((sum, value) => {
+        const credits = Number(value.toFixed(6));
+        return sum + (credits >= definition.perField ? 10000 : credits);
+      }, 0);
+    const options = pending.reduce((total, item) => total * item.domains.length, 1);
+    let best = [];
+    if (options <= 200000) {
+      const current = [];
+      let bestScore = -1;
+      const search = (index) => {
+        if (index === pending.length) {
+          const value = score();
+          if (value > bestScore) { bestScore = value; best = [...current]; }
+          return;
+        }
+        const item = pending[index];
+        for (const field of item.domains) {
+          current[index] = field;
+          change(field, item.credits);
+          search(index + 1);
+          change(field, -item.credits);
+        }
+      };
+      search(0);
+    } else {
+      best = pending.map((item) => {
+        const field = item.domains.reduce((selected, candidate) => {
+          if (!selected) return candidate;
+          change(selected, item.credits);
+          const previous = score();
+          change(selected, -item.credits);
+          change(candidate, item.credits);
+          const next = score();
+          change(candidate, -item.credits);
+          return next > previous ? candidate : selected;
+        }, "");
+        change(field, item.credits);
+        return field;
+      });
+    }
+    pending.forEach((item, index) => {
+      item.selected = best[index];
+      item.automatic = true;
+      const assigned = selection.records.get(item.selected) || [];
+      assigned.push(item);
+      selection.records.set(item.selected, assigned);
+    });
   }
 
   function majorProgress(context, history, candidates = []) {
@@ -306,9 +460,12 @@
       }
       const explicit = context.profile.domainAllocations?.[id] ?? entry.domainAllocation;
       const domain = valid.length === 1 ? valid[0] : valid.includes(explicit) ? explicit : "";
+      if (valid.length > 1 && (definition.autoAllocation || !domain)) {
+        selection.allocations.push({ id, course, credits: entry.credits, domains: valid, selected: domain,
+          source: entry.sources?.[0] || definition.sources[0] || "" });
+      }
       if (!domain) {
-        valid.forEach((name) => selection.incomplete.add(name));
-        selection.allocations.push({ id, course, credits: entry.credits, domains: valid, source: entry.sources?.[0] || definition.sources[0] || "" });
+        if (!definition.autoAllocation) valid.forEach((name) => selection.incomplete.add(name));
         return;
       }
       if (!selection.records.has(domain)) selection.records.set(domain, []);
@@ -318,6 +475,10 @@
     for (const { course, records, credits, category } of candidates) {
       if (category !== "elective" || !records.every(countsAsOwnElective)) continue;
       add(projectedState, { course, credits, ...majorCourseEvidence(context, records, true) });
+    }
+    if (definition.autoAllocation) {
+      assignMajorDomains(state, definition);
+      assignMajorDomains(projectedState, definition);
     }
     const conditions = (field, selection) => knownRows && definition.covered.has(field) && !selection.incomplete.has(field);
     const creditsIn = (field, selection) => {
@@ -350,6 +511,11 @@
         source: definition.sources[0] || "", description: definition.description,
       }, complete(state, definition.fields) ? earned : null, knownRows || earned ? earned : null,
       complete(projectedState, definition.fields) ? projected : null, knownRows || projected ? projected : null);
+      if (definition.autoAllocation) {
+        gate.recommendedFields = [...domains].sort((a, b) =>
+          (b.projected ?? b.projectedLowerBound ?? 0) - (a.projected ?? a.projectedLowerBound ?? 0))
+          .slice(0, definition.minimumFields).map((item) => item.label);
+      }
     }
     if (definition.trackRule) {
       const track = definition.trackRule;
@@ -377,12 +543,15 @@
 
   function alreadyCompleted(candidate, record, profile) {
     const code = normalize(candidate.code || candidate.callId || record?.code).toUpperCase();
-    const name = normalize(candidate.name || record?.name);
+    const name = normalize(record?.name || candidate.name);
     const provider = departmentName(candidate.departmentName || record?.providerName);
     const departmentId = candidate.departmentId ?? record?.departmentId;
     return array(profile.completedCourses).some((other) => {
       const otherCode = normalize(other.code).toUpperCase();
-      if (code && otherCode) return code === otherCode;
+      if (code && otherCode && code === otherCode) {
+        return !other.repeatable || !candidate.term || candidate.term === other.term;
+      }
+      if (code && otherCode && normalize(candidate.name) === name && !other.transfer) return false;
       if (!name || name !== normalize(other.name)) return false;
       if (departmentId != null && other.departmentId != null) return String(departmentId) === String(other.departmentId);
       const otherProvider = departmentName(other.departmentName);
@@ -403,30 +572,43 @@
     for (const course of array(candidates)) {
       if (!courseMatchesTerm(course, term)) continue;
       const records = exactCandidateRecords(rules, course, context, term);
-      const record = records[0];
+      const record = records[0] || lookupPlannedRequiredAlias(course, context);
       if (!record || alreadyCompleted(course, record, context.profile)) continue;
       const credits = numeric(course.credits) ?? numeric(record.credits);
       if (credits === null || (numeric(record.credits) !== null && credits !== numeric(record.credits))) continue;
       const category = isGeneral(record)
         ? REQUIRED_COMPUTING.has(normalize(record.name)) ? "computing_required" : record.category
         : departmentBucket(record);
-      if (!category || (isGeneral(record) && !context.general)) continue;
+      if (!category || (isGeneral(record) && !context.general) ||
+          (category === "elective" && NON_GRADUATION_ELECTIVE.test(normalize(record.name)))) continue;
       const key = [normalize(record.name), category, record.departmentId || ""].join("|");
       if (recognized.has(key)) continue;
       recognized.add(key);
-      usable.push({ course, record, records, credits, category });
+      const matched = records.length ? records : [record];
+      usable.push({ course, record, records: matched, credits, category,
+        ownElective: category === "elective" && matched.every(countsAsOwnElective),
+        external: category === "elective" && matched.every(externalElective),
+      });
     }
     const limits = semesterLimits(context.general, usable);
-    const add = (key, credits) => {
-      if (projected[key] != null) projected[key] += credits;
-      if (key in projectedLower) projectedLower[key] = (projectedLower[key] ?? 0) + credits;
+    const add = (category, credits, options) => {
+      const { applied } = allocateCredits(context, projected, category, credits, { ...options, projected: true });
+      for (const [key, delta] of Object.entries(applied)) {
+        if (delta === 0) continue;
+        if (projected[key] != null) {
+          projected[key] += delta;
+          projectedLower[key] = projected[key];
+        } else if (!context.creditCaps && !(key === "elective" && options?.external) && !(key === "external_elective" && options?.external)) {
+          projectedLower[key] = (projectedLower[key] ?? 0) + delta;
+        }
+      }
     };
-    for (const { record, records, category, credits } of usable) {
-      if (limits.blocked.has(category)) continue;
-      add("total", credits);
-      if (isGeneral(record)) add("general", credits);
-      add(category, credits);
-      if (category === "elective" && records.every(countsAsOwnElective)) add("department_elective", credits);
+    // Manual credit totals may be incomplete. Keep known lower bounds for those fields.
+    const accepted = usable.filter((item) => !limits.blocked.has(item.category));
+    for (const item of accepted) add(item.category, item.credits, item);
+    const plannedWaivers = applyWaivers(context, accepted.map(({ course, category }) => ({ ...course, category })), context.profile.completedCourses);
+    for (const waiver of plannedWaivers) {
+      add("computing_required", waiver.credits, { substitute: true });
     }
     const selectedDomains = (values) => Object.fromEntries([...DOMAIN_KEYS].map((key) => [key, values[key]]));
     return { actual, projected, actualLower, projectedLower, actualDomains: selectedDomains(actual), projectedDomains: selectedDomains(projected), usable, limits };
@@ -456,8 +638,9 @@
     switch (row.key) {
       case "core":
       case "multi": {
-        const subtotal = domains.reduce((sum, key) => sum + (values[key] || 0), 0);
-        return domains.every((key) => values[key] != null) || (lowerBound && domains.some((key) => values[key] != null)) ? subtotal : null;
+        const keys = row.key === "multi" && values.multi_substitution != null ? [...domains, "multi_substitution"] : domains;
+        const subtotal = keys.reduce((sum, key) => sum + (values[key] || 0), 0);
+        return domains.every((key) => values[key] != null) || (lowerBound && keys.some((key) => values[key] != null)) ? subtotal : null;
       }
       case "core_minimum":
       case "multi_minimum": {
@@ -477,8 +660,8 @@
     return amount == null || target == null ? null : Number(Math.max(0, target - amount).toFixed(6));
   }
 
-  function numericResults(program, general, creditState) {
-    return requirementRows(program, general).map((row) => creditProgress(row, creditState));
+  function numericResults(context, creditState) {
+    return requirementRows(context).map((row) => creditProgress(row, creditState));
   }
 
   function creditProgress(row, creditState) {
@@ -486,8 +669,10 @@
     const projected = amountForRule(row, creditState.projected);
     const completedLowerBound = earned ?? amountForRule(row, creditState.actualLower, true);
     const projectedLowerBound = projected ?? amountForRule(row, creditState.projectedLower, true);
-    const missing = row.target != null && completedLowerBound != null && completedLowerBound >= row.target ? 0 : gap(row.target, earned);
-    const projectedMissing = row.target != null && projectedLowerBound != null && projectedLowerBound >= row.target ? 0 : gap(row.target, projected);
+    const missing = row.maximum ? 0 : row.target != null && completedLowerBound != null && completedLowerBound >= row.target ? 0 : gap(row.target, earned);
+    const projectedMissing = row.maximum ? 0 : row.target != null && projectedLowerBound != null && projectedLowerBound >= row.target ? 0 : gap(row.target, projected);
+    if (row.maximum) return { ...row, earned, projected, completedLowerBound, projectedLowerBound, missing, projectedMissing,
+      status: earned === null ? "unknown" : "met" };
     return { ...row, earned, projected, completedLowerBound, projectedLowerBound, missing, projectedMissing, status: statusFrom(null, missing, row.key) };
   }
 
@@ -509,15 +694,19 @@
     const { program, general, profile, department } = context;
     const rows = [];
     const descriptions = new Set();
-    const push = (id, label, description, sources, key) => {
+    const push = (id, label, description, sources, key, automatic) => {
       const wording = normalize(description);
       if (!wording || descriptions.has(wording)) return;
       descriptions.add(wording);
       const confirmation = profile && profile.confirmations && profile.confirmations[id];
-      rows.push({ id, key, label, description, source: sources[0] || "", sources, status: confirmation === "met" || confirmation === "missing" ? confirmation : "unknown" });
+      rows.push({ id, key, label, description, source: sources[0] || "", sources,
+        status: confirmation === "met" || confirmation === "missing" ? confirmation : automatic || "unknown" });
     };
     array(program && program.rules).forEach((rule, index) => {
-      if (AGGREGATE_KEYS.has(rule.key) && !rule.threshold) return;
+      if ((AGGREGATE_KEYS.has(rule.key) && (!rule.threshold ||
+          /^(?:external_elective_max|elective_domain|elective_domain_min_count|elective_domain_min_credits)$/.test(rule.key))) ||
+          (rule.key === "general_course_waiver" &&
+          context.waivers.some((waiver) => normalize(rule.threshold) === `${waiver.from}→${waiver.to}`))) return;
       if (rule.key === "other" && /語文中心|英文畢業/.test(rule.description || rule.threshold) &&
           program.rules.some((other) => other.key === "english")) return;
       const label = rule.label || (rule.key === "english" ? "英文畢業門檻" : "系所門檻");
@@ -536,7 +725,12 @@
         if (course) description = `確認「${course}」已依校方規定抵免「人工智慧概論」1 學分。`;
         else description = "確認已修「人工智慧概論」1 學分。";
       }
-      push(`general-${key}-${index}`, rule.label || key, description, mergeSources(rule, general), key);
+      const courseName = { computing_required_ai: AI, computing_required_health: PROGRAMMING_HEALTH,
+        computing_required_medical: PROGRAMMING_MEDICAL }[key];
+      const earned = courseName && array(profile.completedCourses).some((course) =>
+        normalize(course.waivedCourse) === courseName ||
+        (course.category === "computing_required" && normalize(course.name) === courseName));
+      push(`general-${key}-${index}`, rule.label || key, description, mergeSources(rule, general), key, earned ? "met" : null);
     });
     for (const item of study) {
       if (item.creditTreatment?.kind !== "choice_gate" || !item.recommendation?.eligibility) continue;
@@ -616,6 +810,7 @@
     if (amountMissing(gate) === 0 || gate.projectedMissing === 0) return null;
     if (!domain || evidence.domainMatchUnclear || amountMissing(gate) == null) return unknown();
     if (track) return inTrack ? assessment(gate, 1) : null;
+    if (gate.recommendedFields && !gate.recommendedFields.includes(field)) return null;
     if (domain.target != null) return amountMissing(domain) > 0 ? assessment(domain, numeric(course.credits)) : null;
     const domainCredits = projected ? domain.projected : domain.earned;
     return domainCredits === 0 ? assessment(gate, 1) : null;
@@ -631,7 +826,7 @@
     };
     if (!candidate || !courseMatchesTerm(candidate, normalizedTerm)) return result;
     const records = exactCandidateRecords(rules, candidate, context, normalizedTerm);
-    const record = records[0];
+    const record = records[0] || lookupPlannedRequiredAlias(candidate, context);
     if (!record) {
       if (alreadyCompleted(candidate, null, context.profile)) return { ...result, status: "completed", reason: "成績單已有此科目。" };
       return result;
@@ -642,30 +837,37 @@
     if (alreadyCompleted(candidate, record, context.profile)) return { ...result, status: "completed", reason: "成績單已有此科目。" };
     if (!category || (isGeneral(record) && !context.general) || earned === null ||
         (numeric(record.credits) !== null && earned !== numeric(record.credits))) return result;
-    if (REQUIRED_COMPUTING.has(normalize(record.name)) || earned <= 0) {
+    if (REQUIRED_COMPUTING.has(normalize(record.name)) || earned <= 0 ||
+        (category === "elective" && NON_GRADUATION_ELECTIVE.test(normalize(record.name)))) {
       return { ...result, status: "not_applicable", reason: "此課請依獨立修課門檻確認。" };
     }
     const current = evaluation || evaluate(rules, profile, [], normalizedTerm);
-    if (isGeneral(record) && !canAddCourse(current.limits, category, earned)) {
-      return { ...result, status: "not_applicable", reason: "目前暫選已達此類課程的每學期認列上限。" };
-    }
+    const exceedsTermLimit = isGeneral(record) && !canAddCourse(current.limits, category, earned);
+    const ownElective = category === "elective" && records.every(countsAsOwnElective);
+    const external = category === "elective" && records.every(externalElective);
+    const allocation = allocateCredits(context, current.projected || {}, category, earned, { ownElective, external, projected: true });
     const potential = candidateCreditRules(category);
-    if (category === "elective" && records.every(countsAsOwnElective)) potential.push("department_elective");
+    if (ownElective) potential.push("department_elective");
+    if (allocation.applied.free > 0) potential.push("free");
     const existingDomain = current.actual?.[category];
     const projectedDomain = current.projected?.[category];
     result.assessments = potential.map((key) => {
       const row = array(current.numeric).find((item) => item.key === key);
       if (!row) return null;
+      const domainCredit = CORE_DOMAINS.includes(category) || MULTI_DOMAINS.includes(category);
+      const contribution = row.unit === "領域" ? Number(projectedDomain === 0 && allocation.applied[category] > 0) :
+        allocation.applied[domainCredit && key !== "free" ? category : key] || 0;
       return {
         key, label: row.label, missing: row.missing, projectedMissing: row.projectedMissing, status: row.status, unit: row.unit,
-        wouldApply: row.unit === "領域" ? projectedDomain === 0 : true,
+        contribution, wouldApply: contribution > 0,
       };
     }).filter(Boolean);
     const specialization = category === "elective" && majorAssessment(context, current.specializationDetails, { ...candidate, credits: earned }, records);
     if (specialization) result.assessments.push(specialization);
-    const domainCredit = result.assessments.find((row) => row.key === "core_arts_credits" || row.key === "core_civic_credits");
-    const relevant = domainCredit ? result.assessments.filter((row) => row.key === domainCredit.key) : result.assessments;
-    const gaps = relevant.filter((row) => row.status === "missing" && row.wouldApply && row.projectedMissing > 0);
+    const specificCore = result.assessments.find((row) => row.key === "core_arts_credits" || row.key === "core_civic_credits");
+    const relevant = specificCore ? result.assessments.filter((row) => row.key === specificCore.key || row.key === "free")
+      : result.assessments;
+    const gaps = exceedsTermLimit ? [] : relevant.filter((row) => row.status === "missing" && row.wouldApply && row.projectedMissing > 0);
     const selected = gaps.find((row) => row.specialization) ||
       gaps.find((row) => row.key === "department_elective") || gaps.find((row) => row.unit === "學分") || gaps[0];
     if (selected) return {
@@ -673,8 +875,14 @@
       fit: gapFit(selected.contribution ?? (selected.unit === "領域" ? 1 : earned), selected.projectedMissing),
       reason: `可補「${selected.label}」。`,
     };
+    if (external && context.externalMax != null && current.projected?.external_elective >= context.externalMax) {
+      return { ...result, status: "not_applicable", reason: "已達他系選修採認上限。", label: "已達他系採認上限" };
+    }
     if (relevant.length && relevant.every((row) => row.status === "met" || (row.unit === "領域" && existingDomain > 0 && row.status !== "unknown"))) {
       return { ...result, status: "fulfilled", reason: "此類別已達要求，不需再推薦此類選修。" };
+    }
+    if (exceedsTermLimit) {
+      return { ...result, status: "not_applicable", reason: "目前暫選已達此類課程的每學期認列上限。" };
     }
     if (relevant.length && relevant.every((row) => row.status !== "unknown" && !row.wouldApply)) {
       return { ...result, status: "not_applicable", reason: "此課不增加所缺領域數。" };
@@ -721,12 +929,19 @@
       if ((!reason && !fillsDomain) || !name || selected.has(name) || restricted(course, context) || alreadyCompleted(course, course, context.profile)) continue;
       if (!fillsDomain && reason?.ownOnly && !countsAsOwnElective(course)) continue;
       if (gen && REQUIRED_COMPUTING.has(name)) continue;
+      if (category === "elective" && NON_GRADUATION_ELECTIVE.test(name)) continue;
       if (gen && (credits === null || credits <= 0 || !canAddCourse(state.limits, category, credits))) continue;
       if (!gen && (credits === null || credits <= 0)) continue;
       const gapRow = fillsDomain ? domain : numericRows.find((row) => row.key === reason.gapKey);
       const creditRow = fillsDomain ? domain : gapRow?.unit === "領域"
         ? numericRows.find((row) => row.key === (CORE_DOMAINS.includes(category) ? "core" : "multi") && row.projectedMissing > 0)
         : gapRow;
+      const ownElective = !gen && countsAsOwnElective(course);
+      const external = !gen && externalElective(course);
+      const allocation = allocateCredits(context, state.projected, category, credits, { ownElective, external, projected: true });
+      const applied = fillsDomain ? domain.contribution : gen ? allocation.applied[category] :
+        allocation.applied[reason?.gapKey === "department_elective" ? "department_elective" : category];
+      if (!applied) continue;
       const fit = creditRow ? gapFit(creditRow.contribution ?? credits, creditRow.projectedMissing) : gapFit(1, gapRow?.projectedMissing);
       const key = fillsDomain ? domain.key : category;
       const caveat = gen ? "" : "適用入學科目表所列課程，當期開課與學分採認須另依課程查詢確認。";
@@ -807,7 +1022,7 @@
     const { profile: safeProfile, program, general } = context;
     const normalizedTerm = normalize(term).replace("/", "-");
     const creditState = collectCredits(context, candidates, rules, normalizedTerm);
-    const numericRows = numericResults(program, general, creditState);
+    const numericRows = numericResults(context, creditState);
     const programs = studyPrograms(rules, safeProfile, numericRows);
     const manual = manualRules(context, programs);
     const specializationDetails = majorProgress(context, safeProfile.transcriptSpecialization, creditState.usable);
@@ -867,6 +1082,26 @@
     return "unknown";
   }
 
+  function honorsTranscript(row, credits, index, context) {
+    const name = normalize(row.name);
+    if (!/^HN/i.test(row.code) && !/榮譽學程/.test(row.departmentName)) return null;
+    const recordByCohort = array(context.honors?.courses).find((course) => normalize(course.name) === name);
+    const record = recordByCohort || (index.byName.get(name) || []).find((course) => course.providerType === "honors");
+    if (!record) return null;
+    if (!context.profile.honors || !recordByCohort) return { category: "free", record, records: [record], sources: sourceOf(record) };
+    let category = "free";
+    let priority = 0;
+    switch (true) {
+      case name.startsWith("英文專修學習"): category = "english"; priority = -1; break;
+      case name.startsWith("青年領袖論壇"): category = "multi_substitution"; priority = -1; break;
+      case name.startsWith("批判性思考"): category = "core_any"; priority = 1; break;
+      case record.category === "college_advanced": category = "elective"; break;
+    }
+    return { category, record, records: [record], priority, honorsAdvanced: category === "elective",
+      external: category === "elective", repeatable: category === "english" && credits > 0,
+      sources: mergeSources(record, context.honors) };
+  }
+
   function transcriptKind(row) {
     const kind = text(row.kind).toLowerCase();
     const status = normalize(row.status).toLowerCase();
@@ -909,45 +1144,104 @@
     return Boolean(department) && departmentName(row.departmentName) === departmentName(department);
   }
 
-  function transcriptRecord(row, credits, index, context) {
+  function compatibleCredits(record, credits, transfer = false) {
+    const expected = numeric(record.credits);
+    return expected === null || expected === credits || (transfer && credits < expected);
+  }
+
+  function transcriptChoice(record) {
+    return isGeneral(record) ? REQUIRED_COMPUTING.has(normalize(record.name)) ? "computing_required" : record.category
+      : departmentBucket(record);
+  }
+
+  function lookupRequiredAlias(row, credits, index, context, transfer) {
+    const name = normalize(row.name);
+    const alias = name.replace(/學(\(\d+\))?$/, "$1");
+    if (alias === name || index.byName.has(name) || (row.code && index.byCode.has(row.code))) return [];
+    const matches = (index.byName.get(alias) || []).filter((record) => departmentBucket(record) === "required" &&
+      (!normalize(record.code) || !row.code || normalize(record.code).toUpperCase() === row.code) &&
+      rowMatchesProvider(row, record, context) && compatibleCredits(record, credits, transfer));
+    if (matches.some((record) => String(record.departmentId) !== String(context.profile.departmentId))) return [];
+    return matches.filter((record) => transcriptScope(record, context));
+  }
+
+  function lookupPlannedRequiredAlias(course, context) {
+    const row = transcriptIdentity(course);
+    const name = normalize(row.name);
+    const alias = name.replace(/學(\(\d+\))?$/, "$1");
+    const hasEvidence = row.departmentId != null || Boolean(row.departmentName);
+    if (!hasEvidence || alias === name) return null;
+    const records = array(context.program?.requiredCourses).filter((record) => normalize(record.name) === alias);
+    if (!records.length || (row.departmentName && departmentName(row.departmentName) !== departmentName(context.department?.name)) ||
+        (row.departmentId != null && String(row.departmentId) !== String(context.profile.departmentId))) return null;
+    const match = records.find((record) => numeric(record.credits) === numeric(course.credits) &&
+      (!record.code || !row.code || normalize(record.code).toUpperCase() === row.code));
+    return match ? { ...match, providerName: context.department?.name, departmentId: context.profile.departmentId } : null;
+  }
+
+  function transcriptRecord(row, credits, index, context, transfer = false) {
     const name = normalize(row.name);
     if (!name && !row.code) return { code: "missing_identity", message: "補上課名或科目代號，才能查找對應課程。" };
+    const honors = honorsTranscript(row, credits, index, context);
+    if (honors && context.general) return honors;
     const coded = row.code ? index.byCode.get(row.code) || [] : [];
     const candidates = coded.length
       ? coded.filter((record) => !name || normalize(record.name) === name)
       : (index.byName.get(name) || []).filter((record) => !row.code || !normalize(record.code));
     const compatible = candidates.filter((record) => rowMatchesProvider(row, record, context));
-    const records = compatible.filter((record) => isGeneral(record)
+    let records = compatible.filter((record) => isGeneral(record)
       ? context.general && recordMatchesTerm(record, row.term) && specialtyAllowed(record, context)
       : transcriptScope(record, context));
+    if (!records.length && name) records = lookupRequiredAlias(row, credits, index, context, transfer);
     const possibleExternal = !row.departmentName && row.departmentId === null && !coded.length &&
       compatible.some((record) => !isGeneral(record) && record.departmentId != null &&
         String(record.departmentId) !== String(context.profile.departmentId) &&
-        (numeric(record.credits) === null || numeric(record.credits) === credits));
+        compatibleCredits(record, credits, transfer));
     if (!records.length) {
       if (!row.term && compatible.some(isGeneral)) return { code: "missing_term", message: "請補正通識課程的修課學期，以對照當期公布的領域。" };
+      const external = compatible.filter((record) => record.providerType === "department" &&
+        record.departmentId != null && String(record.departmentId) !== String(context.profile.departmentId) &&
+        compatibleCredits(record, credits, transfer));
+      const providers = new Set(external.map((record) => String(record.departmentId)));
+      const onlyExternal = compatible.length > 0 && compatible.every((record) => record.providerType === "department" &&
+        record.departmentId != null && String(record.departmentId) !== String(context.profile.departmentId));
+      if (context.program && context.program.coverage !== "missing" && providers.size === 1 &&
+          (onlyExternal || row.departmentId !== null || row.departmentName)) {
+        const record = external[0];
+        if (NON_GRADUATION_ELECTIVE.test(name)) return { category: "excluded_elective", record, records: external };
+        const ownElective = isRecognizedCollegeCourse(context, name);
+        return { category: "elective", external: !ownElective, ownElective, record, records: external,
+          sources: mergeSources(context.program) };
+      }
       return {
         code: "course_not_found",
         message: "規則資料缺少對應課程。請核對科目代號、開課單位、修課學期或校方採認類別。",
       };
     }
-    const matchedCredits = records.filter((record) => numeric(record.credits) === null || numeric(record.credits) === credits);
+    const matchedCredits = records.filter((record) => compatibleCredits(record, credits, transfer));
     if (!matchedCredits.length) return { code: "credit_mismatch", message: "成績單學分與規則表不一致，請查核該次修課的認列學分。" };
     const choices = matchedCredits.map((record) => ({
-      category: isGeneral(record)
-        ? REQUIRED_COMPUTING.has(normalize(record.name)) ? "computing_required" : record.category
-        : departmentBucket(record),
+      category: transcriptChoice(record),
       record,
     }));
     if (possibleExternal || new Set(choices.map(({ category }) => category)).size !== 1) {
       return { code: "ambiguous_course", message: "同名課程有不同開課單位或類別，請補科目代號、開課單位或正式採認類別。" };
     }
     if (!choices[0].category) return { code: "unconfirmed_category", message: "來源未能確認此課的必選修、組別或學程認列，請核對校方資料。" };
+    const nonGraduation = choices[0].category === "elective" && NON_GRADUATION_ELECTIVE.test(name);
     return {
       ...choices[0],
+      category: nonGraduation ? "excluded_elective" : choices[0].category,
       records: choices.map((choice) => choice.record),
+      external: choices[0].category === "elective" && matchedCredits.every(externalElective),
       sources: mergeSources(...choices.map((choice) => choice.record), isGeneral(choices[0].record) ? context.general : context.program),
     };
+  }
+
+  function isRecognizedCollegeCourse(context, name) {
+    if (departmentName(context.department?.name) !== "工商管理學系" || name !== "平台策略") return false;
+    const gate = creditRule(context.program, "own_elective_min");
+    return normalize(gate?.description).includes("「平台策略」亦可採計");
   }
 
   function transcriptAffects(row, context) {
@@ -955,23 +1249,88 @@
     const provider = departmentName(row.departmentName);
     const ownDepartment = String(row.departmentId) === String(context.profile.departmentId) && row.departmentId != null ||
       provider && provider === departmentName(context.department?.name);
-    if (ownDepartment) return ["total", "required", "elective", "department_elective"];
-    return provider || row.departmentId != null ? ["total", "elective", "department_elective", "general", ...TRANSCRIPT_GE_KEYS] : BASELINE_KEYS;
+    if (ownDepartment) return ["total", "required", "elective", "department_elective", "external_elective", "free"];
+    return provider || row.departmentId != null
+      ? ["total", "elective", "department_elective", "external_elective", "free", "general", ...TRANSCRIPT_GE_KEYS] : BASELINE_KEYS;
   }
 
-  function transcriptBuckets(category, ownElective = false) {
+  function transcriptBuckets(category, ownElective = false, external = false) {
+    if (category === "excluded_elective") return [];
     if (category === "total") return ["total"];
-    if (category === "department_elective" || (category === "elective" && ownElective)) return ["total", "elective", "department_elective"];
-    if (category === "elective" || category === "required") return ["total", category];
+    if (category === "department_elective" || (category === "elective" && ownElective)) return ["total", "elective", "department_elective", "free"];
+    if (category === "elective" || category === "required") return ["total", category, "free", ...(external ? ["external_elective"] : [])];
+    if (category === "free") return ["total", "free"];
+    if (category === "core_any") return ["total", "general", "free", ...CORE_DOMAINS];
     if (category === "general" || category === "computing_required") return ["total", "general"];
     return ["total", "general", category];
+  }
+
+  // The departmental and outside-elective subtotals describe the same credits.
+  function allocateCredits(context, credits, category, amount, { ownElective, external, substitute, projected, honorsAdvanced } = {}) {
+    const applied = {};
+    const limits = projected && credits.total == null ? null : context.creditCaps;
+    const take = (key, count, limit) => {
+      count = Math.max(0, count);
+      const available = limit == null ? count : Math.max(0, limit - (credits[key] ?? 0) - (applied[key] ?? 0));
+      const admitted = Math.min(count, available);
+      applied[key] = Number(((applied[key] || 0) + admitted).toFixed(6));
+      return Number((count - admitted).toFixed(6));
+    };
+    if (honorsAdvanced) take("honors_advanced", amount, context.honorsAdvancedTarget);
+    const totalBefore = substitute ? 0 : amount;
+    let rest = 0;
+    if (category === "required" || category === "elective" || category === "department_elective") {
+      const bucket = category === "required" ? "required" : "elective";
+      const allowed = external && context.externalMax !== null ? Math.min(amount,
+        Math.max(0, context.externalMax - (credits.external_elective ?? 0))) : amount;
+      rest = amount - allowed + take(bucket, allowed, limits?.[bucket]);
+      if (external) take("external_elective", amount - rest);
+      if (ownElective) take("department_elective", amount);
+    } else if (category === "free") {
+      rest = amount;
+    } else if (category === "total") {
+      take("total", totalBefore, limits?.total);
+      return { applied, overflow: totalBefore - applied.total };
+    } else {
+      const already = (key) => (credits[key] ?? 0) + (applied[key] || 0);
+      const acceptGeneral = (key, count) => {
+        let cap = limits?.[key];
+        if (limits && (MULTI_DOMAINS.includes(key) || key === "multi_substitution")) {
+          const used = [...MULTI_DOMAINS, "multi_substitution"].reduce((sum, domain) => sum + already(domain), 0);
+          cap = already(key) + Math.max(0, limits.multi - used);
+        }
+        if (limits && CORE_DOMAINS.includes(key)) {
+          const used = CORE_DOMAINS.reduce((sum, domain) => sum + already(domain), 0);
+          const remainder = already(key) + Math.max(0, limits.core - used);
+          cap = cap == null ? remainder : Math.min(cap, remainder);
+        }
+        const room = cap == null ? count : Math.max(0, cap - already(key));
+        const remaining = take("general", Math.min(count, room), limits?.general);
+        const included = Math.min(count, room) - remaining;
+        if (key !== "general" && key !== "computing_required") take(key, included);
+        return Number((count - included).toFixed(6));
+      };
+      if (category === "core_any") {
+        const choices = CORE_DOMAINS.map((key) => ({
+          key, remaining: (limits?.[key] ?? (limits?.core ?? amount) / 2) - already(key),
+        })).sort((a, b) => b.remaining - a.remaining);
+        rest = acceptGeneral(choices[0].key, amount);
+        if (rest > 0) rest = acceptGeneral(choices[1].key, rest);
+      } else {
+        rest = acceptGeneral(category, amount);
+      }
+    }
+    const overflow = substitute ? 0 : take("free", rest, limits?.free ?? (category === "free" ? null : 0));
+    // A course waiver satisfies the GE bucket without adding earned credits.
+    take("total", totalBefore - overflow, limits?.total);
+    return { applied, overflow };
   }
 
   function transcriptOutcome(row, context, index) {
     const original = transcriptIdentity(row);
     const special = transcriptKind(row) || Boolean(row.equivalentTo);
     const credits = numeric(row.recognizedCredits ?? row.credits);
-    const result = { course: original, credits };
+    const result = { course: original, credits, transfer: special };
     const issues = (code, message, affects = transcriptAffects({ ...original, category: row.category }, context)) => ({
       ...result, issue: { code, message, affects },
     });
@@ -987,33 +1346,38 @@
     if (rule && BASELINE_KEYS.includes(rule) && row.recognized === true) {
       return { ...result, category: rule, target, ownElective: rule === "department_elective", sources: sourceOf(row) };
     }
-    if (special && !row.equivalentTo) return issues("classification_needed", "請補上校方採認的課程或畢業學分類別。");
-    const match = transcriptRecord(target, credits, index, context);
+    if (special && !row.equivalentTo && text(row.kind).toLowerCase() !== "transfer") {
+      return issues("classification_needed", "請補上校方採認的課程或畢業學分類別。");
+    }
+    const match = transcriptRecord(target, credits, index, context, special);
     if (!match.category) {
       const affects = credits === 0 ? [] : transcriptAffects({ ...target, category: row.category }, context);
       return issues(match.code, match.message, affects);
     }
     return {
       ...result, target, category: match.category, record: match.record, records: match.records, sources: match.sources,
-      ownElective: match.category === "elective" && match.records.every(countsAsOwnElective),
+      ownElective: match.category === "elective" && (match.ownElective || (!match.external && match.records.every(countsAsOwnElective))),
+      external: match.external, priority: match.priority, repeatable: match.repeatable, honorsAdvanced: match.honorsAdvanced,
     };
   }
 
   function attemptKey(outcome) {
     const course = outcome.target || outcome.course;
     const code = course.code || normalize(outcome.record?.code).toUpperCase();
-    if (code) return "code:" + code;
+    if (code) return "code:" + code + (outcome.repeatable && course.term ? ":" + course.term : "");
     const provider = outcome.record?.departmentId ?? course.departmentId ?? departmentName(course.departmentName);
-    return ["title", normalize(course.name), provider].join(":");
+    return ["title", normalize(course.name), provider, outcome.repeatable ? course.term : ""].join(":");
   }
 
   function completedCourse(outcome) {
     const { course, target, category, record } = outcome;
     return {
-      ...course, code: target?.code || course.code, name: target?.name || course.name,
+      ...course, code: target?.code || course.code, name: record?.name || target?.name || course.name,
       departmentId: record?.departmentId ?? target?.departmentId ?? course.departmentId,
       departmentName: record?.providerName || target?.departmentName || course.departmentName,
       category,
+      ...(outcome.repeatable ? { repeatable: true } : {}),
+      ...(outcome.transfer ? { transfer: true } : {}),
       source: outcome.sources?.[0] || "",
     };
   }
@@ -1036,6 +1400,7 @@
     const completedCourses = [];
     const contributions = [];
     const attempts = new Map();
+    const overflowCredits = [];
     const index = transcriptIndex(rules, context);
     const flag = (issue, rowIndex, course) => {
       for (const key of issue.affects) breakdown[key].complete = false;
@@ -1063,21 +1428,43 @@
         if (outcome.issue.code !== "recognition_needed" && (outcome.course.code || outcome.course.name)) completedCourses.push(completedCourse(outcome));
         return;
       }
+      if (outcome.category === "excluded_elective") {
+        completedCourses.push(completedCourse(outcome));
+        excluded.push({ rowIndex, code: "non_graduation_elective" });
+        return;
+      }
       const key = attemptKey(outcome);
       if (!attempts.has(key)) attempts.set(key, []);
       attempts.get(key).push({ ...outcome, rowIndex });
     });
+    const recognized = [];
     for (const group of attempts.values()) {
       const first = group[0];
-      if (group.some((item) => item.category !== first.category || item.credits !== first.credits || item.ownElective !== first.ownElective)) {
-        const affects = unique(group.flatMap((item) => transcriptBuckets(item.category, item.ownElective)));
+      if (group.some((item) => item.category !== first.category || item.credits !== first.credits ||
+          item.ownElective !== first.ownElective || item.external !== first.external)) {
+        const affects = unique(group.flatMap((item) => transcriptBuckets(item.category, item.ownElective, item.external)));
         flag({ code: "conflicting_repeat", message: "重複修課或抵免紀錄的學分或類別不同，請以校方採認結果確認。", affects }, first.rowIndex, first.course);
-        completedCourses.push(completedCourse(first));
+        completedCourses.push({ ...completedCourse(first), category: undefined });
         continue;
       }
-      const keys = transcriptBuckets(first.category, first.ownElective);
-      for (const key of keys) breakdown[key].credits += first.credits;
-      if (first.category === "elective" && !first.ownElective && !first.records?.every((record) => !countsAsOwnElective(record)) && first.credits > 0) {
+      for (const duplicate of group.slice(1)) excluded.push({ rowIndex: duplicate.rowIndex, code: "repeat_counted_once" });
+      recognized.push(first);
+    }
+    recognized.sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0) ||
+      Number(!Number.isInteger(a.credits)) - Number(!Number.isInteger(b.credits)) || a.course.term.localeCompare(b.course.term));
+    const waivers = applyWaivers(context, recognized.map(completedCourse));
+    for (const waiver of waivers) {
+      const totals = Object.fromEntries(Object.entries(breakdown).map(([key, item]) => [key, item.credits]));
+      const { applied } = allocateCredits(context, totals, "computing_required", waiver.credits, { substitute: true });
+      for (const [key, value] of Object.entries(applied)) breakdown[key].credits += value;
+    }
+    for (const first of recognized) {
+      const totals = Object.fromEntries(Object.entries(breakdown).map(([key, item]) => [key, item.credits]));
+      const { applied, overflow } = allocateCredits(context, totals, first.category, first.credits, first);
+      const keys = Object.keys(applied).filter((key) => applied[key] > 0 || first.credits === 0);
+      for (const [key, value] of Object.entries(applied)) breakdown[key].credits += value;
+      if (first.category === "elective" && !first.ownElective && !first.external &&
+          !first.records?.every((record) => !countsAsOwnElective(record)) && first.credits > 0) {
         flag({ code: "unknown_department_elective", message: "已知是選修學分，請核對是否列入系內選修最低學分。", affects: ["department_elective"] }, first.rowIndex, first.course);
       }
       if (first.category === "general" && first.credits > 0) {
@@ -1086,12 +1473,15 @@
       if (first.category === "total" && first.credits > 0) {
         flag({ code: "unknown_credit_bucket", message: "學分已列入總學分，請確認校方採認的類別。", affects: BASELINE_KEYS.slice(1) }, first.rowIndex, first.course);
       }
-      for (const duplicate of group.slice(1)) excluded.push({ rowIndex: duplicate.rowIndex, code: "repeat_counted_once" });
-      completedCourses.push(completedCourse(first));
+      const course = completedCourse(first);
+      const waiver = waivers.find((item) => item.from === normalize(course.name));
+      if (waiver) course.waivedCourse = waiver.to;
+      completedCourses.push(course);
       contributions.push({
-        rowIndex: first.rowIndex, course: completedCourse(first), credits: first.credits, keys, sources: first.sources,
+        rowIndex: first.rowIndex, course, credits: first.credits, keys, sources: first.sources,
         ...majorCourseEvidence(context, first.records, first.ownElective),
       });
+      if (overflow > 0) overflowCredits.push({ course, credits: overflow });
     }
     const completed = {};
     const completedLowerBounds = {};
@@ -1116,8 +1506,20 @@
       entries: contributions.filter((item) => item.keys.includes("department_elective")),
       complete: breakdown.department_elective.complete && breakdown.department_elective.source !== "official",
     }) : null;
+    const recognizedNames = new Set(completedCourses.filter((course) => course.category === "required").map((course) => normalize(course.name)));
+    const requiredNames = unique(array(program?.requiredCourses)
+      .filter((course) => departmentBucket(course) === "required" && !/必選|擇一|擇二|選一|選二/.test(normalize(course.category)))
+      .map((course) => course.name));
+    const completeRequired = transcriptComplete && breakdown.required.complete && breakdown.required.source !== "official";
+    const missingRequired = completeRequired ? requiredNames.filter((name) => {
+      const normalized = normalize(name);
+      if (recognizedNames.has(normalized)) return false;
+      const zeroCreditGroup = /^(?:體育|深耕學園)/.test(normalized) && !normalized.includes("(");
+      return !zeroCreditGroup || !completedCourses.some(({ name }) => normalize(name).startsWith(normalized));
+    }) : [];
     return {
-      completed, completedLowerBounds, breakdown, unresolved, completedCourses, contributions, excluded, program, general, specialization,
+      completed, completedLowerBounds, breakdown, unresolved, completedCourses, contributions, excluded, overflowCredits,
+      missingRequired, program, general, specialization,
       coverage: {
         transcriptComplete, rowCount: rows.length, countedCount: contributions.length,
         unresolvedCount: unresolved.length, program: program?.coverage || (program ? "source_backed" : "missing"),

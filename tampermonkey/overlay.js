@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CGU 選課輔助覆蓋層
 // @namespace    https://github.com/WeiChengTW/CodexCGU
-// @version      0.5.0
+// @version      0.5.1
 // @description  在長庚課程預選頁顯示志願課表、衝堂、畢業進度和 Dcard 搜尋連結
 // @author       WeiChengTW
 // @homepageURL  https://github.com/WeiChengTW/CodexCGU/tree/main/tampermonkey
@@ -111,7 +111,8 @@
   function currentProfile() {
     const profile = { ...profileData, ...profileData.records[profileKey()] };
     if (!transcript || !cohortReady() || transcript.cohort !== profileKey()) return profile;
-    const keys = { rules: state.rules, transcript, cohort: profileKey(), allocations: profile.domainAllocations, track: profile.trackName };
+    const keys = { rules: state.rules, transcript, cohort: profileKey(), allocations: profile.domainAllocations,
+      track: profile.trackName, honors: profile.honors };
     if (Object.entries(keys).some(([key, value]) => transcriptAnalysis?.[key] !== value)) {
       transcriptAnalysis = { ...keys, result: graduation.analyzeTranscript(state.rules, profile, transcript) };
     }
@@ -466,7 +467,7 @@
     for (const entry of entries) {
       const { assessment, title } = entry;
       const label = winners.has(entry) ? "推薦補缺" : assessment?.status === "fulfilled" ? "此類已達標・無須補修"
-        : assessment?.status === "completed" ? "已修過" : "";
+        : assessment?.status === "completed" ? "已修過" : assessment?.label || "";
       let badge = title?.querySelector(".cgu-row-advice");
       if (!label) {
         badge?.remove();
@@ -837,7 +838,28 @@
     const domains = el("div", "cgu-fields");
     const credits = { ...CREDIT_FIELDS };
     const program = getPrograms().find((item) => item.programName === profile.programName);
-    if (program?.rules?.some((rule) => rule.key === "department_elective_minimum")) credits.department_elective = "系內選修";
+    if (program?.rules?.some((rule) => ["department_elective_minimum", "own_elective_min"].includes(rule.key))) credits.department_elective = "系內選修";
+    if (program?.rules?.some((rule) => ["external_elective_max", "other_department_elective_limit"].includes(rule.key))) {
+      credits.external_elective = "採計他系選修";
+    }
+    const requirements = program?.requirements;
+    if (requirements && ["total", "required", "elective", "general"].every((key) => amount(requirements[key]) != null) &&
+        requirements.total > Number(requirements.required) + Number(requirements.elective) + Number(requirements.general)) credits.free = "自由學分";
+    if (state.rules.honors?.some((item) => String(item.entryYear) === profile.entryYear)) {
+      const honors = el("input");
+      honors.type = "checkbox";
+      honors.checked = profile.honors === true;
+      honors.addEventListener("change", () => {
+        const record = profileData.records[profileKey()] ??= { completed: {}, confirmations: {} };
+        record.honors = honors.checked;
+        refresh();
+        panel.querySelector("input[data-honors]")?.focus();
+      });
+      honors.dataset.honors = "";
+      const label = el("label");
+      label.append(honors, " 我有修讀榮譽學程");
+      details.append(label);
+    }
     for (const [key, name] of Object.entries({ ...credits, ...DOMAIN_FIELDS })) {
       const input = el("input");
       input.type = "number";
@@ -961,6 +983,15 @@
     if (!analysis || !profile.departmentId || !profile.entryYear) return section;
     const counted = analysis.coverage.countedCount;
     section.append(el("p", "cgu-muted", `已比對 ${counted} 筆採認紀錄。`));
+    if (analysis.overflowCredits?.length) {
+      const details = rememberDetails("overflow", `超修未計入畢業學分（${analysis.overflowCredits.length} 門）`);
+      const list = el("ul", "cgu-list");
+      for (const { course, credits } of analysis.overflowCredits) {
+        list.append(el("li", "", `${course.name} ・${formatNumber(credits)} 學分`));
+      }
+      details.append(list);
+      section.append(details);
+    }
     if (analysis.unresolved.length) {
       const details = rememberDetails("unresolved", `待確認的科目或規則（${analysis.unresolved.length} 項）`);
       const list = el("ul", "cgu-list");
@@ -1017,10 +1048,11 @@
     const excess = shownEarned != null && target != null ? Number((shownEarned - target).toFixed(6)) : 0;
     const statusText = status === "met" ? (excess > 0 ? `${earned == null ? "至少" : ""}超過 ${formatNumber(excess)} ${unit}` : "✓ 達成") : status === "missing" && missing != null
       ? `缺 ${formatNumber(missing)} ${unit}` : "待確認";
-    const outcome = el("span", `cgu-status cgu-${status}`, statusText);
+    const outcome = el("span", `cgu-status cgu-${status}`, rule.maximum && shownEarned != null ?
+      (shownEarned >= target ? "已達採認上限" : "已採計") : statusText);
     if (target != null) outcome.append(el("small", "", ` ｜${shownEarned == null ? "待確認" : `${earned == null ? "至少 " : ""}${formatNumber(shownEarned)}`} / ${formatNumber(target)} ${unit}`));
     if (projected != null && projected > (earned ?? 0)) {
-      const preview = rule.projectedMissing == null ? formatNumber(projected) :
+      const preview = rule.maximum ? `暫選後採計 ${formatNumber(projected)}` : rule.projectedMissing == null ? formatNumber(projected) :
         rule.projectedMissing === 0 ? "預計達成" : `暫選後缺 ${formatNumber(rule.projectedMissing)}`;
       outcome.append(el("small", "", ` ｜${preview}`));
     }
@@ -1060,18 +1092,20 @@
       }
     }
     if (list.children.length) details.append(list);
-    for (const allocation of info.allocations || []) {
+    for (const allocation of [...(info.projectedAllocations || []), ...(info.allocations || [])].filter((item, index, items) =>
+      items.findIndex((other) => other.id === item.id) === index)) {
       const options = (allocation.domains || []).map((domain) => {
         const key = typeof domain === "string" ? domain : domain.key;
         return [key, info.domains.find((item) => item.key === key)?.label || domain.label || key];
       });
       if (!allocation.id || options.length < 2) continue;
       const label = typeof allocation.course === "string" ? allocation.course : allocation.course?.name || "同屬多領域的課程";
+      const hint = allocation.automatic ? `自動分配到 ${allocation.selected}` : "選擇採認領域";
       details.append(selectField(label, options, profile.domainAllocations?.[allocation.id], (value) => {
         const record = profileData.records[profileKey()] ??= { completed: {}, confirmations: {} };
         record.domainAllocations = { ...record.domainAllocations, [allocation.id]: value };
         refresh();
-      }, "選擇採認領域"));
+      }, hint));
     }
     for (const source of info.sources || []) appendSource(details, source);
     return details;
@@ -1234,6 +1268,8 @@
       }
       const credits = { ...CREDIT_FIELDS };
       if (result.numeric.some((rule) => rule.key === "department_elective")) credits.department_elective = "系內選修";
+      if (result.numeric.some((rule) => rule.key === "external_elective")) credits.external_elective = "他系選修";
+      if (result.numeric.some((rule) => rule.key === "free")) credits.free = "自由學分";
       const primary = result.numeric.filter((rule) => rule.key in credits);
       for (const [key, label] of Object.entries(credits)) {
         const row = primary.find((rule) => rule.key === key) || { label, status: "unknown" };
@@ -1272,11 +1308,14 @@
       const manual = renderManual(result.manual || []);
       if (manual) section.append(manual);
       if (result.program?.requiredCourses?.length) {
-        const required = rememberDetails("required", "查閱本系必修科目");
+        const missing = profile.analysis?.missingRequired || [];
+        const required = rememberDetails("required", missing.length ? `查閱本系必修科目（確認缺修 ${missing.length} 門）` : "查閱本系必修科目");
+        const missingNames = new Set(missing);
         const courses = el("ul", "cgu-list");
         for (const course of result.program.requiredCourses) {
           const grade = /^[1-9]$/.test(course.gradeYear || "") ? `大${course.gradeYear}` : course.gradeYear;
-          courses.append(el("li", "", [course.name, grade, course.semester, course.category].filter(Boolean).join("・")));
+          const status = missingNames.has(course.name) ? "缺修" : "";
+          courses.append(el("li", "", [course.name, grade, course.semester, course.category, status].filter(Boolean).join("・")));
         }
         required.append(courses);
         section.append(required);

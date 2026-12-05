@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { chromium, type Browser } from 'playwright'
+import { chromium, type BrowserContext } from 'playwright'
 import { collectHistory, HistoryError, readHistory, termFromLabel } from './cgu-history.ts'
 import type { CourseRecord, StudentProfile, SyncState } from '../src/sync-types.ts'
 
@@ -134,7 +134,7 @@ async function readProfile(request: IncomingMessage): Promise<StudentProfile | n
 type ImportSession = {
   id: string
   state: SyncState
-  browser: Browser | null
+  browser: BrowserContext | null
   expiresAt: number
 }
 
@@ -153,14 +153,20 @@ export function createSyncMiddleware() {
 
   const run = async (session: ImportSession) => {
     try {
-      const browser = await chromium.launch({ channel: 'chrome', headless: false })
+      const profilePath = process.env.CGU_BROWSER_PROFILE || join(homedir(), '.cgu-course-selector', 'browser-profile')
+      mkdirSync(profilePath, { recursive: true, mode: 0o700 })
+      const browser = await chromium.launchPersistentContext(profilePath, {
+        channel: 'chrome',
+        headless: false,
+        viewport: { width: 1440, height: 900 },
+      })
       session.browser = browser
       if (active !== session) {
         await close(session)
         return
       }
-      const context = await browser.newContext()
-      const page = await context.newPage()
+      const context = browser
+      const page = context.pages()[0] ?? await context.newPage()
       await page.goto(historyUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 })
       const deadline = Date.now() + 180_000
       while (Date.now() < deadline && active === session) {

@@ -7,7 +7,7 @@
 - 已完成課程搜尋、六種篩選、加入與取消規劃、週課表、衝堂提示與規劃學分統計。學生加入後才會在清單與週課表看到課程。
 - 「按課表篩選」可點選單一節次，再點一次清除。星期與節次下拉選單同步更新，其他搜尋條件保留。
 - 示範課程在 [courses.ts](src/data/courses.ts)。開啟或重新整理頁面時，規劃清單為空。
-- [登入頁](src/pages/login.tsx) 可啟動本機 iCGU 修課匯入，並提供入學年度、系所與榮譽學程的手動補填欄位。校方登入後的完整流程仍待使用真實帳號驗證。
+- [登入頁](src/pages/login.tsx) 可啟動本機 iCGU 修課匯入，並提供入學年度、系所與榮譽學程的手動補填欄位。登入 cookie 保存在 `~/.cgu-course-selector/browser-profile`，後續同步會沿用 session。
 - 頁面入口是 [course-selector.tsx](src/pages/course-selector.tsx)。[PlanningPanel.tsx](src/components/PlanningPanel.tsx) 顯示規劃與課表，[schedule.ts](src/lib/schedule.ts) 提供時段重疊計算及搜尋篩選。
 - `npm test` 執行規則測試，`npm run build` 執行 TypeScript 檢查與正式建置。已用 Playwright MCP 驗證桌面與手機的搜尋、加入、移除、衝堂及課表連動。
 

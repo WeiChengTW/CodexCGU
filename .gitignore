@@ -36,6 +36,7 @@ auth.json
 storage-state.json
 /data/
 /public/catalog.json
+browser-profile/
 
 # OS/editor files
 .DS_Store

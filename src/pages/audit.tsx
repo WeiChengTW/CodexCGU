@@ -99,13 +99,20 @@ export default function Audit({ name }: { name: string }) {
                           <span className="bucket-state">
                             {bucket.key === 'external'
                               ? <span className="bucket-cap">上限</span>
-                              : bucket.remaining
-                              ? <span className="audit-missing">缺 {bucket.remaining}</span>
+                              : bucket.remaining || bucket.pendingRequirement || bucket.ownElective?.remaining
+                              ? <span className="audit-missing">{bucket.remaining ? `缺 ${bucket.remaining}` : bucket.ownElective?.remaining ? '本系選修不足' : '缺必修領域'}</span>
                               : <CircleCheck size={16} aria-label="已完成" className="audit-ok" />}
                           </span>
                           <span className="bucket-bar" aria-hidden="true"><span style={{ width: `${percent}%` }} /></span>
                         </summary>
                         <div className="bucket-body">
+                          {bucket.ownElective && (
+                            <p className="audit-note">
+                              本系選修 {bucket.ownElective.counted} / {bucket.ownElective.required} 學分
+                              {bucket.ownElective.remaining > 0 && `，還缺 ${bucket.ownElective.remaining} 學分`}
+                            </p>
+                          )}
+                          {bucket.pendingRequirement && <p className="audit-note">尚需修習 {bucket.pendingRequirement}，各至少一門。</p>}
                           {bucket.items.length === 0 && missing.length === 0
                             ? <p className="audit-note">還沒有課程採計在這一類。</p>
                             : (

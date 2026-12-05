@@ -78,6 +78,33 @@ test('a saved account requires iCGU login after logout, while keeping credit det
   }
 })
 
+test('the profile form offers entry years available for each department', async () => {
+  const response = await call(createSyncMiddleware(), '/api/auth/options')
+  assert.equal(response.status, 200)
+  const departments = response.body.departments as { id: number; years: number[] }[]
+  assert.deepEqual(departments.find(({ id }) => id === 9)?.years, [114])
+  assert.deepEqual(departments.find(({ id }) => id === 8)?.years, [115, 114, 113, 112])
+})
+
+test('audit and plan use the saved entry year even when the course term and request specify another year', async (t) => {
+  temporaryStudentDirectory(t)
+  const grades = [{ term: '115-1', code: 'AI100', courseName: '人工智慧語言與產業應用', score: '90', passed: true, credits: 3, note: '' }]
+  const data = { id: 'first', number: 'B1200000', name: '合成學生', records: [], grades }
+  const middleware = createSyncMiddleware()
+  for (const [entryYear, elective, multi, core] of [[112, 48, 11, 'core_arts'], [114, 55, 9, 'core']] as const) {
+    const token = String(entryYear)[2].repeat(64)
+    assert.equal(saveStudentImport({ ...data, id: String(entryYear) }, { entryYear, departmentId: 8, honors: false }, token, auditSavedStudent), true)
+    const result = await call(middleware, '/api/audit?current=1&plan=[]&entryYear=115', 'GET', `cgu_user=${token}`)
+    assert.equal(result.status, 200)
+    assert.equal((result.body.profile as { entryYear: number }).entryYear, entryYear)
+    const buckets = result.body.buckets as { key: string; required: number; counted: number }[]
+    assert.equal(buckets.find(({ key }) => key === 'elective')?.required, elective)
+    assert.equal(buckets.find(({ key }) => key === 'multi')?.required, multi)
+    assert.equal(buckets.find(({ key }) => key === 'multi')?.counted, 1)
+    assert.ok(buckets.some(({ key }) => key === core))
+  }
+})
+
 test('saves each authenticated student separately and retains their last complete import when a refresh fails', async (t) => {
   temporaryStudentDirectory(t)
   const profile = { entryYear: 112, departmentId: 4, honors: false }

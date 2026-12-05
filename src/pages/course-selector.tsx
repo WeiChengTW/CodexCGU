@@ -66,7 +66,7 @@ export default function CourseSelector({ name }: { name?: string }) {
       const map = new Map<string, { label: string; ownDept: boolean }>()
       for (const course of audit.missingRequired) map.set(normalizeName(course.name), { label: '缺修必修', ownDept: true })
       for (const group of audit.suggestions) for (const course of group.courses) {
-        if (!map.has(normalizeName(course.name))) map.set(normalizeName(course.name), { label: group.label, ownDept: group.label.startsWith('系') })
+        if (!map.has(normalizeName(course.name))) map.set(normalizeName(course.name), { label: group.label, ownDept: /^(本)?系/.test(group.label) })
       }
       setNeeds(map)
       // 修過、修課中、沒過的課：加入規劃時提醒
@@ -317,24 +317,34 @@ function PlanImpact({ before, after, planned }: { before: AuditResult; after: Au
   if (!planned) return <p className="planning-empty">加入課程後，這裡會顯示選完後畢業學分變成多少。目前已修（含本學期修課中）{before.graduation.counted} / {before.graduation.required} 學分。</p>
   if (!after) return <p className="planning-empty">計算中…</p>
   const changed = after.buckets.filter((bucket) => bucket.key !== 'external')
-    .map((bucket) => ({ bucket, old: before.buckets.find((item) => item.key === bucket.key)?.counted ?? 0 }))
-    .filter(({ bucket, old }) => bucket.counted !== old)
+    .map((bucket) => ({ bucket, previous: before.buckets.find((item) => item.key === bucket.key) }))
+    .filter(({ bucket, previous }) => bucket.counted !== (previous?.counted ?? 0)
+      || bucket.pendingRequirement !== previous?.pendingRequirement || bucket.ownElective?.counted !== previous?.ownElective?.counted)
   const wasted = [
     ...after.buckets.flatMap((bucket) => bucket.items.filter((item) => item.term === '規劃中' && item.overflow).map((item) => `${item.name}（${item.credits} 學分超出「${bucket.label}」上限）`)),
     ...after.unclassified.filter((course) => course.term === '規劃中').map((course) => `${course.name}（規則庫找不到，不確定算哪類）`),
   ]
   const total = after.graduation
+  const hasRemainingRequirements = after.missingRequired.length > 0
+    || after.buckets.some((bucket) => bucket.remaining > 0 || !!bucket.pendingRequirement || !!bucket.ownElective?.remaining)
+    || after.domains?.satisfied === false || after.multiDomains.taken.length < after.multiDomains.needed
   return (
     <div className="plan-impact">
       <p className="plan-impact-total">
         <span>畢業學分</span>
         <span><strong>{before.graduation.counted} → {total.counted}</strong> / {total.required}</span>
-        <small>{total.counted >= total.required ? '選完就修滿了' : `選完還差 ${total.required - total.counted} 學分`}</small>
+        <small>{total.counted < total.required ? `選完總學分還差 ${Math.round((total.required - total.counted) * 100) / 100} 學分`
+          : hasRemainingRequirements ? '總學分達標，仍有必修或類別缺口' : '選完可達總學分門檻'}</small>
       </p>
       {changed.length > 0 && (
         <ul>
-          {changed.map(({ bucket, old }) => (
-            <li key={bucket.key}><span>{bucket.label}</span><span>{old} → <strong>{bucket.counted}</strong> / {bucket.required}{bucket.remaining ? `，還缺 ${bucket.remaining}` : ' ✓'}</span></li>
+          {changed.map(({ bucket, previous }) => (
+            <li key={bucket.key}>
+              <span>{bucket.label}{bucket.ownElective && `（本系選修 ${bucket.ownElective.counted} / ${bucket.ownElective.required}）`}</span>
+              <span>{previous?.counted ?? 0} → <strong>{bucket.counted}</strong> / {bucket.required}
+                {bucket.remaining ? `，還缺 ${bucket.remaining}` : bucket.ownElective?.remaining ? '，本系選修不足' : bucket.pendingRequirement ? '，尚缺必修領域' : ' ✓'}
+              </span>
+            </li>
           ))}
         </ul>
       )}

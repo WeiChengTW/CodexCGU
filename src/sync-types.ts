@@ -28,7 +28,7 @@ export type SyncState = {
   suggestedProfile?: Partial<Pick<StudentProfile, 'entryYear' | 'departmentId'>>
   importedFromYear?: number
 }
-export type AuditBucketKey = 'required' | 'elective' | 'external' | 'english' | 'core_arts' | 'core_civic' | 'multi' | 'honors_advanced' | 'free'
+export type AuditBucketKey = 'required' | 'elective' | 'external' | 'english' | 'core_arts' | 'core_civic' | 'core' | 'whole_person' | 'multi' | 'honors_advanced' | 'free'
 export type AuditCourse = { term: string; code: string; name: string; credits: number; status: 'passed' | 'failed' | 'in_progress'; transfer?: boolean; sectionId?: string }
 export type AuditBucketItem = { term: string; name: string; credits: number; status: AuditCourse['status']; note: string; overflow: boolean; sectionId: string }
 export type AuditResult = {
@@ -36,7 +36,10 @@ export type AuditResult = {
   includeCurrent: boolean
   currentTerm: string | null
   graduation: { required: number; counted: number; inProgress: number }
-  buckets: { key: AuditBucketKey; label: string; required: number; counted: number; inProgress: number; remaining: number; items: AuditBucketItem[] }[]
+  buckets: {
+    key: AuditBucketKey; label: string; required: number; counted: number; inProgress: number; remaining: number
+    pendingRequirement?: string; ownElective?: { counted: number; required: number; remaining: number }; items: AuditBucketItem[]
+  }[]
   missingRequired: { name: string; credits: number; gradeYear: string; semester: string }[]
   possibleMatches: { required: string; taken: string; term: string; credits: number }[]
   overflow: { term: string; name: string; credits: number; bucket: string; status: AuditCourse['status'] }[]
@@ -53,7 +56,7 @@ export type AuditResult = {
   suggestions: { label: string; remaining: number; courses: { name: string; credits: number; note: string }[] }[]
   notes: string[]
 }
-export type ProfileOptions ={ departments: { id: number; name: string }[]; years: number[] }
+export type ProfileOptions = { departments: { id: number; name: string; years: number[] }[]; years: number[] }
 export type CourseSection = {
   term: string
   sectionId: string

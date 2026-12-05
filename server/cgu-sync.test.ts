@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseCourseRows } from './cgu-sync.ts'
-import { parseGradeRows, parseStudentDetails, parseStudentName, parseStudentNumber, parseTransferRows, isTermInRange } from './cgu-history.ts'
+import { parseGradeRows, parseStudentDetails, parseStudentName, parseStudentNumber, parseTransferRows, readStudentIdentity, isTermInRange } from './cgu-history.ts'
 
 test('parses approved credit transfers as passed courses, unapproved ones as not passed', () => {
   assert.deepEqual(parseTransferRows([
@@ -31,7 +31,10 @@ test('parses iCGU GetStudentGrade rows and rejects unexpected shapes', () => {
 
 const profileOptions = {
   years: [115, 114, 113, 112],
-  departments: [{ id: 4, name: '資訊工程學系' }, { id: 11, name: '資訊管理學系' }],
+  departments: [
+    { id: 4, name: '資訊工程學系' }, { id: 8, name: '工商管理學系' },
+    { id: 11, name: '資訊管理學系' }, { id: 20, name: '醫學影像暨放射科學系' },
+  ],
 }
 
 test('prefills entry year and department from the iCGU class label', () => {
@@ -60,6 +63,17 @@ test('an unrelated student number or conflicting labels cannot identify the sign
 
 test('does not guess an unknown department or entry year', () => {
   assert.deepEqual(parseStudentDetails(['未知系11級乙班 B1100000 測試學生'], profileOptions), {})
+})
+
+test('waits for the department to load before accepting a student identity', () => {
+  const early = ['載入中12級甲班 B1200000 測試學生']
+  assert.equal(readStudentIdentity(early, profileOptions, false), null)
+  assert.deepEqual(readStudentIdentity(['工商系12級甲班 B1200000 測試學生'], profileOptions, false), {
+    number: 'B1200000', name: '測試學生', profile: { entryYear: 112, departmentId: 8 },
+  })
+  assert.equal(readStudentIdentity(['醫放系12級甲班 B1200000 測試學生'], profileOptions, false)?.profile.departmentId, 20)
+  assert.deepEqual(readStudentIdentity(early, profileOptions, true)?.profile, { entryYear: 112 })
+  assert.equal(readStudentIdentity(['載入中'], profileOptions, true), null)
 })
 
 test('includes all terms from the entry year onward, including summer', () => {

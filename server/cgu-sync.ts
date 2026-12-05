@@ -2,12 +2,12 @@ import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { mkdirSync, rmSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { chromium, type BrowserContext } from 'playwright'
+import { chromium, type BrowserContext, type Page } from 'playwright'
 import { AuditError, auditSavedStudent, runAudit } from './audit.ts'
 import { browserProfile, endStudentSession, saveStudentImport, studentByNumber, studentByToken } from './student-store.ts'
 import { CourseError, sectionById, sectionsByName, termCourses } from './course.ts'
-import { collectHistory, HistoryError, parseStudentDetails, parseStudentName, parseStudentNumber, readGrades, readHistory, termFromLabel } from './cgu-history.ts'
-import type { AuditCourse, CourseRecord, GradeRecord, StudentProfile, SyncState } from '../src/sync-types.ts'
+import { collectHistory, HistoryError, readStudentIdentity, readGrades, readHistory, termFromLabel } from './cgu-history.ts'
+import type { AuditCourse, CourseRecord, GradeRecord, ProfileOptions, StudentProfile, SyncState } from '../src/sync-types.ts'
 
 const historyUrl = 'https://catalog.cgu.edu.tw/stucourse'
 
@@ -56,13 +56,24 @@ function parseLegacyCourseRows(rows: string[][]): CourseRecord[] {
   })
 }
 
-function readOptions() {
+function readOptions(): ProfileOptions {
   const db = new DatabaseSync('cgu_courses.db', { readOnly: true })
   try {
-    return {
-      departments: db.prepare('SELECT id, name FROM departments ORDER BY name').all() as { id: number; name: string }[],
-      years: db.prepare('SELECT DISTINCT applicable_entry_year AS year FROM curricula WHERE applicable_entry_year IS NOT NULL ORDER BY year DESC').all().map((row) => Number(row.year)),
+    const departments = new Map<number, ProfileOptions['departments'][number]>()
+    const years = new Set<number>()
+    const rows = db.prepare(`SELECT DISTINCT d.id, d.name, c.applicable_entry_year
+      FROM curricula c JOIN departments d ON d.id = c.department_id
+      WHERE c.applicable_entry_year IS NOT NULL AND c.graduation_credits IS NOT NULL
+      ORDER BY d.name, c.applicable_entry_year DESC`).all()
+    for (const row of rows) {
+      const id = Number(row.id)
+      const year = Number(row.applicable_entry_year)
+      const department = departments.get(id) ?? { id, name: String(row.name), years: [] }
+      department.years.push(year)
+      departments.set(id, department)
+      years.add(year)
     }
+    return { departments: [...departments.values()], years: [...years].sort((a, b) => b - a) }
   } finally {
     db.close()
   }
@@ -141,74 +152,85 @@ export function createSyncMiddleware() {
       const context = browser
       const page = context.pages()[0] ?? await context.newPage()
       let browserClosed = false
-      let waitingForStudentNumber = false
+      let waitingForIdentity = false
+      const tableReadyAt = new WeakMap<Page, number>()
+      let options: ReturnType<typeof readOptions> | undefined
       context.once('close', () => { browserClosed = true })
       await page.goto(historyUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 })
       const deadline = Date.now() + 180_000
       while (Date.now() < deadline && active === session && !browserClosed) {
         for (const tab of context.pages()) {
           const url = new URL(tab.url())
-          if (url.origin !== 'https://catalog.cgu.edu.tw' || url.pathname.replace(/\/$/, '') !== '/stucourse') continue
-          if (await readHistory(tab)) {
-            const studentLabels = await tab.locator('.col-lg-6:visible').allTextContents()
-            const studentNumber = parseStudentNumber(studentLabels)
-            if (!studentNumber) {
-              waitingForStudentNumber = true
-              session.state = { ...session.state, message: '正在等待 iCGU 顯示學籍資料，請保持校方視窗開啟。' }
-              continue
-            }
-            if (active !== session) return
-            const saved = studentByNumber(studentNumber)
-            session.studentNumber = studentNumber
-            session.studentName = parseStudentName(studentLabels)
-            const suggestedProfile = parseStudentDetails(studentLabels, readOptions())
-            const entryYear = session.requestedYear ?? suggestedProfile.entryYear
-            const history = await collectHistory(tab, (term, index, total) => {
-              session.state = { ...session.state, message: `正在讀取 ${term} 學期（${index}/${total}）…` }
-              console.info(`[iCGU] 正在讀取第 ${index}/${total} 個學期。`)
-            }, entryYear)
-            if (active !== session) return
-            const records = history.flatMap(({ term, rows }) => {
-              const parsed = parseCourseRows(rows, term)
-              if (rows.length && !parsed.length) throw new HistoryError(`無法解析 ${term} 學期的修課欄位。請重新同步。`)
-              return parsed
-            })
-            const uniqueRecords = [...new Map(records.map((record) => [
-              JSON.stringify([record.term, record.sectionId || record.code, record.courseName]), record,
-            ])).values()]
-            session.state = { ...session.state, message: '正在讀取成績…' }
-            let grades: GradeRecord[] | null = null
-            let gradeMessage: string
-            try {
-              grades = await readGrades(tab)
-              const earned = grades.reduce((sum, grade) => sum + (grade.passed ? grade.credits : 0), 0)
-              gradeMessage = `${grades.length} 筆成績（已通過 ${earned} 學分）`
-            } catch (error) {
-              // 成績讀不到時仍保留修課紀錄，避免整次同步白做
-              gradeMessage = '成績讀取失敗，可稍後重新同步'
-              console.warn(`[iCGU] ${error instanceof Error ? error.message : error}`)
-            }
-            if (active !== session) return
-            if (grades === null && saved?.gradesAvailable) {
-              throw new HistoryError('成績更新失敗，上次儲存的學分與修課紀錄仍可使用。')
-            }
-            session.grades = grades
-            session.state = {
-              status: 'complete',
-              message: `已讀取 ${history.length} 個學期，共匯入 ${uniqueRecords.length} 筆修課紀錄、${gradeMessage}。`,
-              records: uniqueRecords,
-              profile: null,
-              suggestedProfile: { ...suggestedProfile, entryYear },
-              importedFromYear: entryYear,
-            }
-            console.info(`[iCGU] ${session.state.message}`)
-            return
+          if (url.origin !== 'https://catalog.cgu.edu.tw' || url.pathname.replace(/\/$/, '') !== '/stucourse') {
+            tableReadyAt.delete(tab)
+            continue
           }
+          const historyReady = await readHistory(tab)
+          if (!historyReady) {
+            tableReadyAt.delete(tab)
+            continue
+          }
+          const readyAt = tableReadyAt.get(tab) ?? Date.now()
+          tableReadyAt.set(tab, readyAt)
+          const studentLabels = await tab.locator('.col-lg-6:visible').allTextContents()
+          options ??= readOptions()
+          const identity = readStudentIdentity(studentLabels, options, Date.now() - readyAt >= 15_000)
+          if (!identity) {
+            waitingForIdentity = true
+            session.state = { ...session.state, message: '正在等待 iCGU 顯示系所與入學年度，請保持校方視窗開啟。' }
+            continue
+          }
+          if (active !== session) return
+          const saved = studentByNumber(identity.number)
+          session.studentNumber = identity.number
+          session.studentName = identity.name
+          const suggestedProfile = identity.profile
+          const entryYear = session.requestedYear ?? suggestedProfile.entryYear
+          const history = await collectHistory(tab, (term, index, total) => {
+            session.state = { ...session.state, message: `正在讀取 ${term} 學期（${index}/${total}）…` }
+            console.info(`[iCGU] 正在讀取第 ${index}/${total} 個學期。`)
+          }, entryYear)
+          if (active !== session) return
+          const records = history.flatMap(({ term, rows }) => {
+            const parsed = parseCourseRows(rows, term)
+            if (rows.length && !parsed.length) throw new HistoryError(`無法解析 ${term} 學期的修課欄位。請重新同步。`)
+            return parsed
+          })
+          const uniqueRecords = [...new Map(records.map((record) => [
+            JSON.stringify([record.term, record.sectionId || record.code, record.courseName]), record,
+          ])).values()]
+          session.state = { ...session.state, message: '正在讀取成績…' }
+          let grades: GradeRecord[] | null = null
+          let gradeMessage: string
+          try {
+            grades = await readGrades(tab)
+            const earned = grades.reduce((sum, grade) => sum + (grade.passed ? grade.credits : 0), 0)
+            gradeMessage = `${grades.length} 筆成績（已通過 ${earned} 學分）`
+          } catch (error) {
+            // 成績讀不到時仍保留修課紀錄，避免整次同步白做
+            gradeMessage = '成績讀取失敗，可稍後重新同步'
+            console.warn(`[iCGU] ${error instanceof Error ? error.message : error}`)
+          }
+          if (active !== session) return
+          if (grades === null && saved?.gradesAvailable) {
+            throw new HistoryError('成績更新失敗，上次儲存的學分與修課紀錄仍可使用。')
+          }
+          session.grades = grades
+          session.state = {
+            status: 'complete',
+            message: `已讀取 ${history.length} 個學期，共匯入 ${uniqueRecords.length} 筆修課紀錄、${gradeMessage}。`,
+            records: uniqueRecords,
+            profile: null,
+            suggestedProfile: { ...suggestedProfile, entryYear },
+            importedFromYear: entryYear,
+          }
+          console.info(`[iCGU] ${session.state.message}`)
+          return
         }
         await new Promise((resolve) => setTimeout(resolve, 1_000))
       }
       if (active === session) {
-        const message = browserClosed ? '校方登入視窗已關閉，請重新登入。' : waitingForStudentNumber
+        const message = browserClosed ? '校方登入視窗已關閉，請重新登入。' : waitingForIdentity
           ? '等候 iCGU 學籍資料逾時，請確認修課頁已顯示學號，再試一次。'
           : '在校方視窗完成登入後，請確認修課紀錄表已載入，再試一次。'
         session.state = { ...idle, status: 'error', message }
@@ -333,9 +355,15 @@ export function createSyncMiddleware() {
       if (!token || sessions.get(token) !== session || session.expiresAt <= Date.now() ||
           !session.studentNumber || session.grades === undefined) return json(response, { error: '同步已失效，請重新開始。' }, 409)
       const options = readOptions()
-      if (typeof entryYear !== 'number' || !options.years.includes(entryYear) ||
-          typeof departmentId !== 'number' || !options.departments.some(({ id }) => id === departmentId) ||
+      const department = options.departments.find(({ id }) => id === departmentId)
+      if (typeof entryYear !== 'number' || typeof departmentId !== 'number' || !department ||
           typeof honors !== 'boolean') return json(response, { error: '請選擇有效的入學年度、系所與榮譽學程狀態。' }, 400)
+      if (!department.years.includes(entryYear)) {
+        return json(response, { error: `規則庫尚無${department.name} ${entryYear} 學年度入學的簡章規則。` }, 400)
+      }
+      if (session.state.importedFromYear !== undefined && entryYear < session.state.importedFromYear) {
+        return json(response, { error: '入學年度早於本次已同步範圍，請先補同步較早學期。' }, 409)
+      }
       const profile: StudentProfile = { entryYear, departmentId, honors }
       const key = randomBytes(32).toString('hex')
       const saved = saveStudentImport({

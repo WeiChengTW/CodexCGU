@@ -1,5 +1,5 @@
 import type { Locator, Page } from 'playwright'
-import type { GradeRecord, ProfileOptions, StudentProfile } from '../src/sync-types.ts'
+import type { GradeRecord, StudentProfile } from '../src/sync-types.ts'
 
 export class HistoryError extends Error {}
 
@@ -66,6 +66,8 @@ export function isTermInRange(term: string, entryYear?: number): boolean {
 const departmentAliases: Readonly<Record<string, string>> = {
   資工系: '資訊工程學系',
   資管系: '資訊管理學系',
+  工商系: '工商管理學系',
+  醫放系: '醫學影像暨放射科學系',
   電機系: '電機工程學系',
   電子系: '電子工程學系',
   機械系: '機械工程學系',
@@ -88,7 +90,9 @@ export function parseStudentNumber(labels: string[]): string {
   return studentLabel(labels)?.match(/\s([A-Z]\d{7,9})\s/i)?.[1].toUpperCase() ?? ''
 }
 
-export function parseStudentDetails(labels: string[], options: ProfileOptions): Partial<Pick<StudentProfile, 'entryYear' | 'departmentId'>> {
+type StudentIdentityOptions = { departments: { id: number; name: string }[]; years: number[] }
+
+export function parseStudentDetails(labels: string[], options: StudentIdentityOptions): Partial<Pick<StudentProfile, 'entryYear' | 'departmentId'>> {
   const label = studentLabel(labels)
   if (!label) return {}
   const match = /^([^\d\s]+)\s*(\d{2,3})級/.exec(label)
@@ -103,6 +107,14 @@ export function parseStudentDetails(labels: string[], options: ProfileOptions): 
     ...(options.years.includes(entryYear) ? { entryYear } : {}),
     ...(matchingDepartments.length === 1 ? { departmentId: matchingDepartments[0].id } : {}),
   }
+}
+
+export function readStudentIdentity(labels: string[], options: StudentIdentityOptions, allowIncompleteProfile: boolean) {
+  const number = parseStudentNumber(labels)
+  if (!number) return null
+  const profile = parseStudentDetails(labels, options)
+  if (!allowIncompleteProfile && (profile.departmentId === undefined || profile.entryYear === undefined)) return null
+  return { number, name: parseStudentName(labels), profile }
 }
 
 type History = { term: string; rows: string[][] }

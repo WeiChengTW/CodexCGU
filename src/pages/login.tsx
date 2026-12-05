@@ -14,6 +14,47 @@ async function request<T>(action: string, body?: Record<string, unknown>): Promi
   return data as T
 }
 
+function ProfileForm({ sync, options, pending, onSave, onResync }: {
+  sync: SyncState; options: ProfileOptions; pending: boolean
+  onSave: (profile: StudentProfile) => void; onResync: (entryYear: number) => void
+}) {
+  const [departmentId, setDepartmentId] = useState(sync.profile?.departmentId ?? sync.suggestedProfile?.departmentId ?? 0)
+  const [entryYear, setEntryYear] = useState(sync.profile?.entryYear ?? sync.suggestedProfile?.entryYear ?? 0)
+  const years = options.departments.find(({ id }) => id === departmentId)?.years ?? []
+  const selectedYear = years.includes(entryYear) ? entryYear : 0
+  const needsEarlierTerms = selectedYear > 0 && sync.importedFromYear !== undefined && selectedYear < sync.importedFromYear
+
+  function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    onSave({ entryYear: selectedYear, departmentId, honors: fields.has('honors') })
+  }
+
+  return (
+    <form className="profile-form" onSubmit={saveProfile}>
+      <h2>確認學籍條件</h2>
+      <p>畢業檢核依系所與入學年度套用該年度簡章。請確認下方資料。</p>
+      <label>系所<select name="department" required value={departmentId || ''} onChange={(event) => setDepartmentId(Number(event.target.value))}>
+        <option value="">請選擇系所</option>
+        {options.departments.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+      </select></label>
+      <label>入學年度<select name="year" required disabled={!departmentId} value={selectedYear || ''} onChange={(event) => setEntryYear(Number(event.target.value))}>
+        <option value="">{departmentId ? '請選擇入學年度' : '請先選擇系所'}</option>
+        {years.map((year) => <option key={year} value={year}>{year} 學年度</option>)}
+      </select></label>
+      <label className="profile-checkbox"><input name="honors" type="checkbox" defaultChecked={sync.profile?.honors} />有修讀榮譽學程</label>
+      {needsEarlierTerms ? (
+        <>
+          <p role="status">目前紀錄從 {sync.importedFromYear} 學年度開始。請先補同步較早學期。</p>
+          <button className="login-primary" type="button" disabled={pending} onClick={() => onResync(selectedYear)}>依更正後的入學年度重新同步</button>
+        </>
+      ) : (
+        <button className="login-primary" type="submit" disabled={pending || !departmentId || !selectedYear}>儲存學籍條件</button>
+      )}
+    </form>
+  )
+}
+
 export default function Login() {
   const [sync, setSync] = useState<SyncState | null>(null)
   const [options, setOptions] = useState<ProfileOptions | null>(null)
@@ -62,17 +103,6 @@ export default function Login() {
     }
   }
 
-  function saveProfile(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const fields = new FormData(event.currentTarget)
-    const profile: StudentProfile = {
-      entryYear: Number(fields.get('year')),
-      departmentId: Number(fields.get('department')),
-      honors: fields.has('honors'),
-    }
-    void submit('profile', profile)
-  }
-
   return (
     <div className="app-shell">
       <AppHeader />
@@ -91,26 +121,9 @@ export default function Login() {
           )}
           {sync?.message && <p role={sync.status === 'error' ? 'alert' : 'status'}>{sync.message}</p>}
           {sync?.status === 'complete' && (options ? (
-            <form className="profile-form" onSubmit={saveProfile}>
-              <h2>確認學籍條件</h2>
-              <p>請確認入學年度及系所，有誤時可直接更改。</p>
-              <label>入學年度<select name="year" required defaultValue={sync.profile?.entryYear ?? sync.suggestedProfile?.entryYear ?? ''}>
-                <option value="">請選擇入學年度</option>
-                {options.years.map((year) => <option key={year} value={year}>{year} 學年度</option>)}
-              </select></label>
-              <label>系所<select name="department" required defaultValue={sync.profile?.departmentId ?? sync.suggestedProfile?.departmentId ?? ''}>
-                <option value="">請選擇系所</option>
-                {options.departments.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-              </select></label>
-              <label className="profile-checkbox"><input name="honors" type="checkbox" defaultChecked={sync.profile?.honors} />有修讀榮譽學程</label>
-              <button className="login-primary" type="submit" disabled={pending}>儲存學籍條件</button>
-              {sync.profile && sync.importedFromYear && sync.profile.entryYear !== sync.importedFromYear && (
-                <button className="filter-toggle" type="button" disabled={pending}
-                  onClick={() => void submit('start', { entryYear: sync.profile?.entryYear })}>
-                  依更正後的入學年度重新同步
-                </button>
-              )}
-            </form>
+            <ProfileForm sync={sync} options={options} pending={pending}
+              onSave={(profile) => void submit('profile', profile)}
+              onResync={(entryYear) => void submit('start', { entryYear })} />
           ) : <p role="alert">無法載入學籍選項。請確認課程資料庫已放入專案，然後重新整理。</p>)}
           {error && <p role="alert">{error}</p>}
           <div className="login-demo">

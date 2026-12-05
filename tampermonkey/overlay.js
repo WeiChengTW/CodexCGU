@@ -439,11 +439,8 @@
       const { data, conflict, assessment } = entry;
       if (conflict) continue;
       if (assessment?.status !== "recommended") continue;
-      const gate = assessment.assessments.find((item) => item.wouldApply && item.missing > 0 && item.key === "department_elective")
-        || assessment.assessments.find((item) => item.wouldApply && item.missing > 0 && item.unit === "學分")
-        || assessment.assessments.find((item) => item.wouldApply && item.missing > 0);
-      if (!gate || gate.projectedMissing === 0 || !assessment.fit) continue;
-      const group = `${data.term}:${gate.key}`;
+      if (!assessment.recommendationKey || !assessment.fit) continue;
+      const group = `${data.term}:${assessment.recommendationKey}`;
       const current = recommended.get(group);
       if (!current || assessment.fit.distance < current.assessment.fit.distance ||
           (assessment.fit.distance === current.assessment.fit.distance && assessment.fit.meets && !current.assessment.fit.meets)) {
@@ -1125,9 +1122,9 @@
         anchor.rel = "noopener noreferrer";
         row.append(anchor, el("small", "", ` ・${item.label}${item.credits != null ? ` ・${item.credits} 學分` : ""}`));
         if (item.fit) {
-          const gate = result.numeric.find((rule) => rule.key === item.gapKey);
-          const label = gate?.unit === "領域" ? "可補一個領域" : item.fit.exact ? "可剛好補足"
-            : item.fit.meets ? "可補足缺額" : `修完仍差 ${formatNumber(item.fit.distance)} 學分`;
+          const unit = item.unit || result.numeric.find((rule) => rule.key === item.gapKey)?.unit || "學分";
+          const label = unit === "領域" ? "可補一個領域" : item.fit.exact ? "可剛好補足"
+            : item.fit.meets ? "可補足缺額" : `修完仍差 ${formatNumber(item.fit.distance)} ${unit}`;
           row.append(el("small", "", ` ・${label}`));
         }
         appendSource(row, item.source);
@@ -1201,8 +1198,8 @@
       for (const [key, label] of Object.entries(credits)) {
         const row = primary.find((rule) => rule.key === key) || { label, status: "unknown" };
         section.append(progressLine(row));
-      const evidence = profile.analysis?.breakdown[key];
-      if (row.completedLowerBound == null && row.earned == null && evidence?.credits > 0) {
+        const evidence = profile.analysis?.breakdown[key];
+        if (row.completedLowerBound == null && row.earned == null && evidence?.credits > 0) {
           section.append(el("p", "cgu-muted", `${label}已對應至少 ${formatNumber(evidence.credits)} 學分。`));
         }
       }

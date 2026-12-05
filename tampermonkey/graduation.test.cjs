@@ -300,6 +300,19 @@ test('selects one closest elective per category and favors filling the gap on eq
   assert.equal(setElective(21).recommendations.some((item) => item.category === 'elective'), false);
 });
 
+test('uses planned credits to target the remaining elective deficit in row advice', () => {
+  const elective = transcriptRules.courses[2];
+  const oneCredit = { ...elective, name: '計畫選修', code: 'E2', credits: 1 };
+  const data = { ...transcriptRules, courses: [...transcriptRules.courses, oneCredit] };
+  const profileWithGap = { ...profile, completed: { ...profile.completed, elective: 18 } };
+  const term = '115-1';
+  const evaluation = evaluate(data, profileWithGap, [{ ...oneCredit, term }], term);
+  const candidate = assessCandidate(data, profileWithGap, { ...elective, term }, term, evaluation);
+  assert.equal(candidate.assessments[0].missing, 3);
+  assert.equal(candidate.assessments[0].projectedMissing, 2);
+  assert.deepEqual(candidate.fit, { distance: 0, meets: true, exact: true });
+});
+
 test('proves a credit threshold from known lower bounds without turning other unknowns into gaps', () => {
   const changed = {
     ...profile,
@@ -402,4 +415,78 @@ test('confirmed professional field credits can establish the two-domain gate fro
   assert.equal(partial.specialization.gate.status, 'met');
   assert.equal(partial.specialization.gate.earned, null);
   assert.equal(partial.specialization.gate.completedLowerBound, 2);
+});
+
+test('suggests a course for a verified professional field gap after elective credits are met', () => {
+  const network = majorRecord('網路系統專題', '計算機網路技術', 10);
+  const software = majorRecord('軟體系統專題', '資訊系統設計', 12);
+  const oneCredit = majorRecord('網路分析', '計算機網路技術', 1);
+  const twoCredits = majorRecord('網路程式', '計算機網路技術', 2);
+  const data = { ...majorRules, courses: [...majorRules.courses, network, software, oneCredit, twoCredits] };
+  const rows = majorRows([network, software]);
+  const complete = analyzeTranscript(data, majorProfile, { complete: true, rows });
+  const filled = { ...majorProfile, completed: { elective: 31, department_elective: 30 },
+    completedCourses: complete.completedCourses, transcriptSpecialization: complete.specialization };
+  const term = '115-1';
+  const candidate = { ...twoCredits, departmentName: '資工系', term };
+  const current = evaluate(data, filled, [], term);
+  const advice = assessCandidate(data, filled, candidate, term, current);
+  assert.equal(advice.recommendationKey, 'major-計算機網路技術');
+  assert.deepEqual(advice.fit, { distance: 0, meets: true, exact: true });
+  assert.equal(current.recommendations.find((item) => item.gapKey === advice.recommendationKey).name, twoCredits.name);
+  const crossListed = { ...majorRules.courses[4], departmentName: '資工系', term };
+  assert.equal(assessCandidate(data, filled, crossListed, term, current).status, 'unknown');
+  assert.equal(current.recommendations.some((item) => item.name === crossListed.name), false);
+  const projected = evaluate(data, filled, [candidate], term);
+  assert.equal(projected.specializationDetails.gate.projectedMissing, 0);
+  assert.equal(projected.recommendations.some((item) => item.specialization), false);
+  assert.equal(assessCandidate(data, filled, { ...oneCredit, term }, term, projected).status, 'fulfilled');
+
+  const partial = analyzeTranscript(data, majorProfile, { rows });
+  const uncertain = { ...filled, transcriptSpecialization: partial.specialization };
+  assert.equal(assessCandidate(data, uncertain, candidate, term).status, 'unknown');
+  assert.equal(evaluate(data, uncertain, [], term).recommendations.some((item) => item.specialization), false);
+});
+
+test('regular Electronics counts its nine-credit fields while retaining manual lab verification', () => {
+  const departmentId = 5;
+  const departmentName = '電子工程學系';
+  const labels = ['人工智慧與晶片系統領域', '奈米材料製程領域', '綠能照明領域', '高頻通訊電子領域'];
+  const regular = '大學部（常規學制）';
+  const summer = '大學部（暑期學制）';
+  const data = { ...majorRules, departments: [{ id: departmentId, name: departmentName }], programs: [regular, summer].map((programName) => ({
+    ...majorRules.programs[0], departmentId, entryYear: 113, programName,
+    rules: [{ key: majorRule.key, source: 'electronics.pdf', credits: 9, description: programName === regular
+      ? '常規學制四大領域選二，每領域至少9學分，應通過一門選修實驗課。'
+      : '暑期學制至少涵蓋四大領域之一，該領域系選修暨電子智慧學程至少9學分，應通過一門選修實驗課。' }],
+  })), courses: labels.map((label) => ({ ...majorRecord(label, label, 9, regular), departmentId, entryYear: 113, providerName: departmentName })) };
+  const scope = { departmentId, entryYear: 113, programName: regular };
+  const history = analyzeTranscript(data, scope, { complete: true, rows: data.courses.slice(0, 2).map((record) => ({
+    name: record.name, credits: 9, term: '113-1', passed: true, departmentName,
+  })) });
+  assert.equal(history.specialization.gate.status, 'met');
+  assert.equal(history.specialization.domains[0].target, 9);
+  const result = evaluate(data, { ...scope, transcriptSpecialization: history.specialization }, [], '113-1');
+  assert.equal(result.manual.find((row) => row.key === majorRule.key).status, 'unknown');
+  assert.equal(evaluate(data, { ...scope, programName: summer }, [], '113-1').specializationDetails, null);
+});
+
+test('track counts and its named course remain separate when the catalog lacks the named course', () => {
+  const departmentId = 1;
+  const departmentName = '化工與材料工程學系';
+  const data = { ...majorRules, departments: [{ id: departmentId, name: departmentName }], programs: [{
+    ...majorRules.programs[0], departmentId, rules: [{ key: majorRule.key, source: 'materials.pdf',
+      description: '化學工程組至少選修「綠色製程」及「生化科技」領域課程 5 門。材料工程組至少選修「材料科技」領域課程 5 門，其中須修碩士班課程「物理冶金」。' }],
+  }], courses: Array.from({ length: 5 }, (_, i) => ({
+    ...majorRecord(`材料選修${i + 1}`, '材料科技'), departmentId, providerName: departmentName,
+  })) };
+  const scope = { departmentId, entryYear: 115, programName: '大學部' };
+  const history = { complete: true, rows: data.courses.map((record) => ({
+    name: record.name, credits: 3, term: '115-1', passed: true, departmentName,
+  })) };
+  assert.equal(analyzeTranscript(data, scope, history).specialization.trackRequired, true);
+  const analysis = analyzeTranscript(data, { ...scope, trackName: '材料工程組' }, history);
+  assert.equal(analysis.specialization.gate.status, 'met');
+  assert.equal(analysis.specialization.gate.requiredCourse, '物理冶金');
+  assert.equal(analysis.specialization.gate.requiredCourseStatus, 'unknown');
 });

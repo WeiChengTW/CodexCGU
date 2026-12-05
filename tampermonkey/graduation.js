@@ -236,26 +236,29 @@
     const descriptions = unique(choices.map((item) => item.description));
     if (descriptions.length !== 1) return null;
     const description = descriptions[0];
-    const curriculum = array(rules?.courses).filter((record) =>
-      record.programName === program.programName && ownsDepartment(record, context));
-    const covered = new Set(curriculum.filter(countsAsOwnElective)
+    const curriculum = array(rules?.courses).filter((record) => record.programName === program.programName &&
+      ownsDepartment(record, context) && countsAsOwnElective(record));
+    const covered = new Set(curriculum
       .map((record) => majorCategory(record.category, fields)).filter(Boolean));
     const sources = mergeSources(...choices, program);
     if (!covered.size) return null;
     const result = {
-      fields, covered, curriculum, sources, description,
+      fields, covered, sources, description,
       scope: JSON.stringify([String(program.departmentId), String(program.entryYear), program.programName]),
     };
-    if (/四(?:大|個)?領域(?:中)?選二/.test(normalize(description))) {
-      const match = description.match(/每(?:個選定)?領域至少(?:修滿)?\s*(\d+)\s*學分/);
-      if (match) return { ...result, perField: Number(match[1]), minimumFields: 2 };
+    const wording = normalize(description);
+    const perField = wording.match(/每(?:個選定)?領域至少(?:修滿)?(\d+)學分/);
+    if (/四(?:大|個)?領域(?:中)?選二/.test(wording) && perField) {
+      return { ...result, perField: Number(perField[1]), minimumFields: 2 };
     }
     if (/任二領域/.test(description)) return { ...result, minimumFields: 2 };
-    if (/化學工程組/.test(description) && /材料工程組/.test(description) && /5\s*門/.test(description)) {
+    if (/化學工程組/.test(wording) && /材料工程組/.test(wording) && /5門/.test(wording)) {
       const track = normalize(context.profile.trackName || context.profile.programName);
       const trackRule = track === "化學工程組"
         ? { fields: ["綠色製程", "生化科技"], courseName: "單元操作與輸送現象(3)" }
         : track === "材料工程組" ? { fields: ["材料科技"], courseName: "物理冶金" } : null;
+      if (trackRule) trackRule.namedCourseCovered = curriculum.some((record) =>
+        normalize(record.name) === normalize(trackRule.courseName) && trackRule.fields.includes(majorCategory(record.category, fields)));
       return { ...result, trackRule, trackRequired: true };
     }
     return result;
@@ -269,6 +272,11 @@
     const unclear = labels.some((label) => !majorCategory(label, context.major.fields) &&
       !/^(?:核心選修|共同選修|系選修|選修|專業選修|選修學院共構課程|院共構課程)$/.test(label));
     return { domains, domainMatchUnclear: !labels.length || unclear };
+  }
+
+  function majorCourseId(course) {
+    const code = normalize(course?.code || course?.callId || course?.courseCode).toUpperCase();
+    return code ? "code:" + code : "name:" + normalize(course?.name);
   }
 
   function majorCreditRow(base, earned, lower, projected, projectedLower) {
@@ -291,8 +299,7 @@
     const add = (selection, entry) => {
       const valid = array(entry.domains).filter((name) => definition.fields.includes(name));
       const course = entry.course;
-      const id = course?.code ? "code:" + normalize(course.code).toUpperCase()
-        : "name:" + normalize(course?.name);
+      const id = majorCourseId(course);
       if (entry.domainMatchUnclear || !valid.length) {
         if (entry.domainMatchUnclear) definition.fields.forEach((name) => selection.incomplete.add(name));
         return;
@@ -350,18 +357,15 @@
       const lowerBound = eligible(state).length;
       const projectedLowerBound = eligible(projectedState).length;
       gate = majorCreditRow({
-        key: "major_track_course_count", label: "組別指定領域選修", target: 5, unit: "門",
+        key: "major_track_course_count", label: "組別指定領域選修門數", target: 5, unit: "門",
         source: definition.sources[0] || "", description: definition.description,
       }, complete(state, track.fields) ? lowerBound : null, lowerBound || knownRows ? lowerBound : null,
       complete(projectedState, track.fields) ? projectedLowerBound : null, projectedLowerBound || knownRows ? projectedLowerBound : null);
       const hasNamedCourse = (selection) => eligible(selection).some(({ course }) => normalize(course?.name) === normalize(track.courseName));
       gate.requiredCourse = track.courseName;
-      gate.requiredCourseStatus = hasNamedCourse(state) ? "met" : "unknown";
-      if (gate.status === "met" && gate.requiredCourseStatus === "unknown") {
-        gate.status = "unknown";
-        gate.missing = null;
-      }
-      if (gate.projectedMissing === 0 && !hasNamedCourse(projectedState)) gate.projectedMissing = null;
+      gate.requiredCourseStatus = hasNamedCourse(state) ? "met" :
+        track.namedCourseCovered && complete(state, track.fields) ? "missing" : "unknown";
+      gate.requiredCourseProjected = hasNamedCourse(projectedState);
     }
     return {
       scope: definition.scope, entries, complete: knownRows, domains, gate,
@@ -583,6 +587,40 @@
     return [category];
   }
 
+  function majorAssessment(context, progress, course, records, projected = false) {
+    if (!progress || !records.length || !records.every(countsAsOwnElective)) return null;
+    const evidence = majorCourseEvidence(context, records, true);
+    if (!evidence.domains?.length && !evidence.domainMatchUnclear) return null;
+    const assigned = context.profile.domainAllocations?.[majorCourseId(course)];
+    const field = evidence.domains?.length === 1 ? evidence.domains[0] :
+      evidence.domains?.includes(assigned) ? assigned : "";
+    const domain = progress.domains.find((row) => row.label === field);
+    const { gate } = progress;
+    const amountMissing = (row) => projected ? row?.projectedMissing : row?.missing;
+    const assessment = (row, contribution, status = row.status, missing = row.missing) => ({
+      key: row.key, label: row.label, missing, projectedMissing: row.projectedMissing, status, unit: row.unit,
+      wouldApply: contribution > 0, contribution, specialization: true,
+    });
+    const unknown = () => ({
+      key: gate?.key || "major_field_distribution", label: gate?.label || "專業選修領域",
+      status: "unknown", wouldApply: false, specialization: true,
+    });
+    if (!gate) return unknown();
+    const track = context.major.trackRule;
+    const inTrack = track?.fields.includes(field);
+    if (track && inTrack && !evidence.domainMatchUnclear && normalize(course.name) === normalize(track.courseName) &&
+        gate.requiredCourseStatus === "missing" && !gate.requiredCourseProjected) {
+      return assessment({ key: "major_track_required_course", label: `${track.courseName}（組別指定）`,
+        unit: "門", projectedMissing: 1 }, 1, "missing", 1);
+    }
+    if (amountMissing(gate) === 0 || gate.projectedMissing === 0) return null;
+    if (!domain || evidence.domainMatchUnclear || amountMissing(gate) == null) return unknown();
+    if (track) return inTrack ? assessment(gate, 1) : null;
+    if (domain.target != null) return amountMissing(domain) > 0 ? assessment(domain, numeric(course.credits)) : null;
+    const domainCredits = projected ? domain.projected : domain.earned;
+    return domainCredits === 0 ? assessment(gate, 1) : null;
+  }
+
   function assessCandidate(rules, profile, candidate, term, evaluation) {
     const context = graduationContext(rules, profile);
     const normalizedTerm = normalize(term || transcriptTerm(candidate || {})).replace("/", "-");
@@ -592,7 +630,8 @@
       reason: "課程的學期、學分或採認類別需確認。",
     };
     if (!candidate || !courseMatchesTerm(candidate, normalizedTerm)) return result;
-    const record = exactCandidateRecord(rules, candidate, context, normalizedTerm);
+    const records = exactCandidateRecords(rules, candidate, context, normalizedTerm);
+    const record = records[0];
     if (!record) {
       if (alreadyCompleted(candidate, null, context.profile)) return { ...result, status: "completed", reason: "成績單已有此科目。" };
       return result;
@@ -607,23 +646,31 @@
       return { ...result, status: "not_applicable", reason: "此課請依獨立修課門檻確認。" };
     }
     const current = evaluation || evaluate(rules, profile, [], normalizedTerm);
+    if (isGeneral(record) && !canAddCourse(current.limits, category, earned)) {
+      return { ...result, status: "not_applicable", reason: "目前暫選已達此類課程的每學期認列上限。" };
+    }
     const potential = candidateCreditRules(category);
-    if (category === "elective" && countsAsOwnElective(record)) potential.push("department_elective");
+    if (category === "elective" && records.every(countsAsOwnElective)) potential.push("department_elective");
     const existingDomain = current.actual?.[category];
+    const projectedDomain = current.projected?.[category];
     result.assessments = potential.map((key) => {
       const row = array(current.numeric).find((item) => item.key === key);
       if (!row) return null;
       return {
         key, label: row.label, missing: row.missing, projectedMissing: row.projectedMissing, status: row.status, unit: row.unit,
-        wouldApply: row.unit === "領域" ? existingDomain === 0 : true,
+        wouldApply: row.unit === "領域" ? projectedDomain === 0 : true,
       };
     }).filter(Boolean);
+    const specialization = category === "elective" && majorAssessment(context, current.specializationDetails, { ...candidate, credits: earned }, records);
+    if (specialization) result.assessments.push(specialization);
     const domainCredit = result.assessments.find((row) => row.key === "core_arts_credits" || row.key === "core_civic_credits");
     const relevant = domainCredit ? result.assessments.filter((row) => row.key === domainCredit.key) : result.assessments;
-    const gaps = relevant.filter((row) => row.status === "missing" && row.wouldApply && row.missing > 0);
-    const selected = gaps.find((row) => row.key === "department_elective") || gaps.find((row) => row.unit === "學分") || gaps[0];
+    const gaps = relevant.filter((row) => row.status === "missing" && row.wouldApply && row.projectedMissing > 0);
+    const selected = gaps.find((row) => row.specialization) ||
+      gaps.find((row) => row.key === "department_elective") || gaps.find((row) => row.unit === "學分") || gaps[0];
     if (selected) return {
-      ...result, status: "recommended", fit: gapFit(selected.unit === "領域" ? 1 : earned, selected.missing),
+      ...result, status: "recommended", recommendationKey: selected.key,
+      fit: gapFit(selected.contribution ?? (selected.unit === "領域" ? 1 : earned), selected.projectedMissing),
       reason: `可補「${selected.label}」。`,
     };
     if (relevant.length && relevant.every((row) => row.status === "met" || (row.unit === "領域" && existingDomain > 0 && row.status !== "unknown"))) {
@@ -636,6 +683,7 @@
   }
 
   function canAddCourse(limits, category, credits) {
+    if (!limits) return true;
     if (CORE_DOMAINS.includes(category) && limits.coreRule) {
       if (limits.perDomain) return limits.core.filter((item) => item.category === category).length < limits.coreMax;
       return limits.core.length < limits.coreMax;
@@ -644,43 +692,57 @@
     return true;
   }
 
-  function recommendations(rules, context, state, term, numericRows) {
+  function recommendations(rules, context, state, term, numericRows, specialization) {
     if (!term || !context.profile.entryYear) return [];
     const { general, program } = context;
     const labels = recommendationLabels(numericRows, state.projected);
     const direct = array(general && (general.courseRecommendations || general.courses));
     const selected = new Set(state.usable.map(({ course }) => normalize(course.name)));
     const choices = new Map();
-    for (const course of direct.concat(array(rules && rules.courses))) {
+    const recordsByIdentity = new Map();
+    const courses = array(rules && rules.courses);
+    const majorIdentity = (course) => JSON.stringify([normalize(course.name), departmentName(course.providerName), numeric(course.credits)]);
+    if (specialization?.gate) for (const course of courses) {
+      if (isGeneral(course) || !ownsDepartment(course, context)) continue;
+      const key = majorIdentity(course);
+      if (!recordsByIdentity.has(key)) recordsByIdentity.set(key, []);
+      recordsByIdentity.get(key).push(course);
+    }
+    for (const course of direct.concat(courses)) {
       const gen = isGeneral(course);
       if (gen ? !general || !recordMatchesTerm(course, term) : !ownsDepartment(course, context)) continue;
       const category = gen ? course.category : departmentBucket(course);
+      const domain = category === "elective" && specialization?.gate &&
+        majorAssessment(context, specialization, course, recordsByIdentity.get(majorIdentity(course)) || [], true);
       const reason = labels.get(category);
       const name = normalize(course.name);
       const credits = numeric(course.credits);
-      if (!reason || !name || selected.has(name) || restricted(course, context) || alreadyCompleted(course, course, context.profile)) continue;
-      if (reason.ownOnly && !countsAsOwnElective(course)) continue;
+      const fillsDomain = domain?.wouldApply && domain.projectedMissing > 0;
+      if ((!reason && !fillsDomain) || !name || selected.has(name) || restricted(course, context) || alreadyCompleted(course, course, context.profile)) continue;
+      if (!fillsDomain && reason?.ownOnly && !countsAsOwnElective(course)) continue;
       if (gen && REQUIRED_COMPUTING.has(name)) continue;
       if (gen && (credits === null || credits <= 0 || !canAddCourse(state.limits, category, credits))) continue;
       if (!gen && (credits === null || credits <= 0)) continue;
-      const gapRow = numericRows.find((row) => row.key === reason.gapKey);
-      const creditRow = gapRow?.unit === "領域"
+      const gapRow = fillsDomain ? domain : numericRows.find((row) => row.key === reason.gapKey);
+      const creditRow = fillsDomain ? domain : gapRow?.unit === "領域"
         ? numericRows.find((row) => row.key === (CORE_DOMAINS.includes(category) ? "core" : "multi") && row.projectedMissing > 0)
         : gapRow;
-      const fit = creditRow ? gapFit(credits, creditRow.projectedMissing) : gapFit(1, gapRow?.projectedMissing);
-      const key = category;
+      const fit = creditRow ? gapFit(creditRow.contribution ?? credits, creditRow.projectedMissing) : gapFit(1, gapRow?.projectedMissing);
+      const key = fillsDomain ? domain.key : category;
       const caveat = gen ? "" : "適用入學科目表所列課程，當期開課與學分採認須另依課程查詢確認。";
       const option = {
         name: course.name,
-        label: reason.label,
-        priority: reason.priority,
+        label: fillsDomain ? domain.label : reason.label,
+        priority: fillsDomain ? 2 : reason.priority,
         credits,
         source: firstSource(course, gen ? general : program),
         notes: [course.notes, caveat].filter(Boolean).join(" "),
         code: course.code || "",
         kind: gen ? "offering" : "curriculum",
         category,
-        gapKey: reason.gapKey,
+        gapKey: fillsDomain ? domain.key : reason.gapKey,
+        unit: gapRow?.unit,
+        specialization: Boolean(fillsDomain),
         fit,
       };
       const current = choices.get(key);
@@ -757,13 +819,14 @@
       specialization: [...array(specializationDetails?.domains), ...(specializationDetails?.gate ? [specializationDetails.gate] : [])],
       specializationDetails,
       manual,
-      recommendations: recommendations(rules, context, creditState, normalizedTerm, numericRows),
+      recommendations: recommendations(rules, context, creditState, normalizedTerm, numericRows, specializationDetails),
       studyPrograms: programs,
       actual: creditState.actual,
       completedLowerBounds: creditState.actualLower,
       projected: creditState.projected,
       actualDomains: creditState.actualDomains,
       projectedDomains: creditState.projectedDomains,
+      limits: creditState.limits,
       warnings: [
         ...(CORE_DOMAINS.some((key) => creditState.limits.blocked.has(key)) ? ["暫選核心課程超過學期上限，超限領域的學分暫停試算。"] : []),
         ...(MULTI_DOMAINS.some((key) => creditState.limits.blocked.has(key)) ? [`暫選多元課程超過每學期 ${creditState.limits.multiMax} 學分，多元學分暫停試算。`] : []),
@@ -979,7 +1042,7 @@
       unresolved.push({ ...issue, rowIndex, name: course?.name || "", courseCode: course?.code || "", term: course?.term || "" });
     };
     if (!program || program.coverage === "missing") {
-      flag({ code: "missing_program_rules", message: "請確認系所、入學年及修業組別，或向系辦取得適用的必選修科目表。", affects: ["required", "elective"] }, null);
+      flag({ code: "missing_program_rules", message: "請確認系所、入學年及修業組別，或向系辦取得適用的必選修科目表。", affects: ["required", "elective", "department_elective"] }, null);
     }
     if (!general) flag({ code: "missing_general_rules", message: "目前缺少該入學年度的通識規則。", affects: GE_CREDIT_KEYS.slice(1) }, null);
     rows.forEach((input, rowIndex) => {

@@ -12,6 +12,8 @@ export function termFromLabel(label: string): string | null {
 type History = { term: string; rows: string[][] }
 type TermChoice = { term: string; value: string }
 
+const noRecords = /^(?:查無(?:修課)?(?:資料|紀錄|記錄)|(?:目前)?(?:尚)?無(?:任何)?(?:修課)?(?:資料|紀錄|記錄)|(?:目前)?沒有(?:修課)?(?:資料|紀錄|記錄)|no (?:data|records)(?: (?:available|found|to display))?)[。！.]?$/i
+
 async function termControl(page: Page): Promise<Locator | null> {
   const named = page.getByRole('combobox', { name: '開課學期' })
   if (await named.count() === 1 && await named.isVisible()) return named
@@ -40,15 +42,23 @@ export async function readHistory(page: Page): Promise<History | null> {
     : element.textContent ?? ''))
   if (!term) return null
 
+  const busy = page.getByRole('progressbar').or(page.locator('[aria-busy="true"]:visible'))
+  if (await busy.first().isVisible()) return null
+
   const table = page.locator('table:visible').filter({ hasText: '開課序號' }).filter({ hasText: '科目代號' })
   if (await table.count() === 1) {
     const rows = await table.locator('tr:visible').evaluateAll((items) => items.map((row) =>
       Array.from(row.querySelectorAll('th, td'), (cell) => cell.textContent?.trim() ?? ''),
     ))
-    if (rows.some((row) => row.length >= 6 && row[0] && !row.includes('開課序號'))) return { term, rows }
+    const header = rows.findIndex((row) => row.includes('開課序號') && row.includes('科目代號'))
+    if (header >= 0) {
+      const data = rows.slice(header + 1).filter((row) => row.some(Boolean))
+      if (!data.length || data.every((row) => noRecords.test(row.join(' ').trim()))) return { term, rows: [] }
+      if (data.some((row) => row.length >= 6 && row[0])) return { term, rows }
+    }
   }
 
-  const empty = page.getByText(/^(查無(修課)?資料|查無修課紀錄|無修課紀錄|沒有修課紀錄|目前(無|沒有)資料)[。！]?$/).first()
+  const empty = page.getByText(noRecords).first()
   return await empty.isVisible() ? { term, rows: [] } : null
 }
 
@@ -97,19 +107,47 @@ export async function collectHistory(page: Page, onTerm: (term: string, index: n
       continue
     }
 
-    await selectTerm(page, control, choice)
     const signature = JSON.stringify(previous.rows)
+    const pending = new Set<import('playwright').Request>()
+    const trackRequest = (request: import('playwright').Request) => {
+      if (['xhr', 'fetch'].includes(request.resourceType())) pending.add(request)
+    }
+    const finishRequest = (request: import('playwright').Request) => { pending.delete(request) }
+    page.on('request', trackRequest)
+    page.on('requestfinished', finishRequest)
+    page.on('requestfailed', finishRequest)
     const deadline = Date.now() + 15_000
     let next: History | null = null
-    while (Date.now() < deadline && !page.isClosed()) {
-      const current = await readHistory(page)
-      if (current?.term === choice.term && JSON.stringify(current.rows) !== signature) {
-        next = current
-        break
+    let emptySince: number | null = null
+    try {
+      await selectTerm(page, control, choice)
+      while (Date.now() < deadline && !page.isClosed()) {
+        const current = await readHistory(page)
+        if (current?.term === choice.term && pending.size === 0) {
+          if (current.rows.length > 0 && JSON.stringify(current.rows) !== signature) {
+            next = current
+            break
+          }
+          if (current.rows.length === 0) {
+            emptySince ??= Date.now()
+            if (Date.now() - emptySince >= 1_000) {
+              next = current
+              break
+            }
+          } else {
+            emptySince = null
+          }
+        } else {
+          emptySince = null
+        }
+        await new Promise((resolve) => setTimeout(resolve, 200))
       }
-      await new Promise((resolve) => setTimeout(resolve, 200))
+    } finally {
+      page.off('request', trackRequest)
+      page.off('requestfinished', finishRequest)
+      page.off('requestfailed', finishRequest)
     }
-    if (!next) throw new HistoryError(`無法確認 ${choice.term} 學期的修課清單已更新。請重新同步。`)
+    if (!next) throw new HistoryError(`無法確認 ${choice.term} 學期的修課清單已更新（已確認 ${records.length}/${choices.length} 個學期）。請重新同步。`)
     records.push(next)
     previous = next
   }

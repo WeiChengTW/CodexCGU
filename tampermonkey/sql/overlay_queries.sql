@@ -1,6 +1,7 @@
 -- Read-only queries used by the catalog.cgu.edu.tw booking overlay.
 -- Parameters use SQLite's named-parameter syntax.  These statements can be
--- copied into a local SQLite inspection tool while the browser uses rules.json.
+-- copied into a local SQLite inspection tool. The browser runs the queries
+-- in sqlite_rules.js against the database loaded from GitHub Raw.
 
 -- Course catalogue for a department and entry cohort.
 SELECT c.course_code AS code,

@@ -1,9 +1,10 @@
 // ==UserScript==
 // @name         CGU 選課輔助覆蓋層
-// @namespace    https://github.com/WeiChengTW/CoedxCGU
-// @version      0.4.0
+// @namespace    https://github.com/WeiChengTW/CodexCGU
+// @version      0.5.0
 // @description  在長庚課程預選頁顯示志願課表、衝堂、畢業進度和 Dcard 搜尋連結
 // @author       WeiChengTW
+// @homepageURL  https://github.com/WeiChengTW/CodexCGU/tree/main/tampermonkey
 // @match        https://catalog.cgu.edu.tw/*
 // @match        https://i.cgu.edu.tw/*
 // @run-at       document-idle
@@ -12,6 +13,7 @@
 // @grant        GM_setValue
 // @grant        GM_deleteValue
 // @grant        GM_addValueChangeListener
+// @require      https://cdn.jsdelivr.net/npm/sql.js@1.14.1/dist/sql-asm.js#sha256-3avUQYRDWyGJ+l+Y2sxrlRJyOs7SqHWB4m7RekYlbAk=
 // @updateURL    https://raw.githubusercontent.com/WeiChengTW/CodexCGU/main/tampermonkey/cgu-course-overlay.user.js
 // @downloadURL  https://raw.githubusercontent.com/WeiChengTW/CodexCGU/main/tampermonkey/cgu-course-overlay.user.js
 // ==/UserScript==
@@ -19,10 +21,14 @@
 (function () {
   "use strict";
 
-  const DATA_URL = "https://raw.githubusercontent.com/WeiChengTW/CodexCGU/main/tampermonkey/data/rules.json";
+  const REPOSITORY = "WeiChengTW/CodexCGU";
+  const DATABASE_BRANCH = "main";
+  const DATABASE_PATH = "cgu_courses.db";
+  const DOCUMENT_BRANCH = "Hanson";
+  const SQLITE_URL = `https://raw.githubusercontent.com/${REPOSITORY}/${DATABASE_BRANCH}/${DATABASE_PATH}`;
+  const SOURCE_ROOT = `https://github.com/${REPOSITORY}/blob/${DOCUMENT_BRANCH}/${encodeURIComponent("CGU_112起課程資料")}/`;
   const CATALOG_API = "https://catalog.cgu.edu.tw/IsService/api/";
   const STORAGE_KEY = "cgu-course-overlay-v1";
-  const RULES_CACHE = "cgu-course-overlay-rules-v1";
   const TRANSCRIPT_KEY = "cgu-course-overlay-transcript-v1";
   const PERIOD_START = ["", "08:10", "09:10", "10:10", "11:10", "13:10", "14:10", "15:10", "16:10", "17:10", "18:10", "19:10", "20:10", "21:10"];
   const PERIOD_END = ["", "09:00", "10:00", "11:00", "12:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"];
@@ -49,10 +55,12 @@
   const schedule = globalThis.CGUCourseSchedule;
   const graduation = globalThis.CGUGraduation;
   const transcriptReader = globalThis.CGUTranscript;
+  const sqliteRules = globalThis.CGUSqliteRules;
 
   let profileData = { departmentId: "", entryYear: "", programName: "", records: {} };
   let transcript = null;
   let transcriptAnalysis;
+  let rulesLoading = false;
   let courseAdvice;
   let importInProgress = false;
   let transcriptNotice = "";
@@ -355,6 +363,13 @@
     return fetch(url, { credentials: "omit", signal: AbortSignal.timeout(12000) }).then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.json();
+    });
+  }
+
+  function fetchPublicBytes(url) {
+    return fetch(url, { credentials: "omit", signal: AbortSignal.timeout(60000) }).then((response) => {
+      if (!response.ok || response.status === 206) throw new Error(`HTTP ${response.status}`);
+      return response.arrayBuffer();
     });
   }
 
@@ -855,7 +870,6 @@
 
   const statusLabels = { unknown: "待確認", met: "達成", missing: "未達成" };
   const formatNumber = new Intl.NumberFormat("zh-TW", { maximumFractionDigits: 2 }).format;
-  const SOURCE_ROOT = "https://github.com/WeiChengTW/CodexCGU/blob/main/CGU_112%E8%B5%B7%E8%AA%B2%E7%A8%8B%E8%B3%87%E6%96%99/";
 
   function announce(message) {
     transcriptNotice = message;
@@ -1280,9 +1294,18 @@
       section.append(renderRecommendations(result));
     }
     section.append(renderProfile(profile));
-    const source = state.rules.source?.kind === "local_sqlite" ? "規則來源為 SQLite 匯出。"
-      : state.rules.source?.kind === "phpmyadmin_json" ? "規則來源為課程資料庫匯出。" : "";
-    section.append(el("p", "cgu-muted", `${source}畢業審核以系辦與教務處為準。`));
+    const source = state.rules.source;
+    const sourceNote = el("p", "cgu-muted", "畢業審核以系辦與教務處為準。");
+    if (source?.kind === "github_raw_sqlite") {
+      const link = el("a", "", "GitHub SQLite 資料來源 ↗");
+      link.href = `https://github.com/${REPOSITORY}/blob/${DATABASE_BRANCH}/${DATABASE_PATH}`;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      sourceNote.prepend(link, " ");
+    } else if (source?.kind === "local_sqlite") {
+      sourceNote.prepend("目前使用匯入的 SQLite。");
+    }
+    section.append(sourceNote);
     return section;
   }
 
@@ -1299,26 +1322,20 @@
     if (state.rules && graduation) panel.append(renderGraduation(candidates));
     else {
       panel.append(renderTranscript());
-      panel.append(el("p", "cgu-muted", state.rulesError || (graduation ? "正在讀取畢業規則…" : "畢業規則模組尚未載入。")));
+      if (!isGrade() || rulesLoading || state.rulesError) {
+        const status = el("p", "cgu-muted", state.rulesError || "正在從 GitHub 讀取 SQLite 畢業規則…");
+        status.setAttribute("role", "status");
+        panel.append(status);
+      }
       if (state.rulesError && graduation) {
-        const label = el("label", "", "匯入本機 rules.json");
+        panel.append(button("重試 GitHub Raw", "", () => void loadRules()));
+        const label = el("label", "", "匯入本機 SQLite");
         const input = el("input");
         input.type = "file";
-        input.accept = ".json,application/json";
-        input.addEventListener("change", async () => {
-          if (!input.files?.length) return;
-          try {
-            const json = await input.files[0].text();
-            applyRules(JSON.parse(json));
-            try {
-              localStorage.setItem(RULES_CACHE, json);
-            } catch (_) {
-              // The loaded rules remain active for this tab if storage is full.
-            }
-          } catch (_) {
-            state.rulesError = "無法匯入規則。請選擇課程資料庫匯出的 rules.json。";
-          }
-          refresh();
+        input.accept = ".db,.sqlite,.sqlite3";
+        input.addEventListener("change", () => {
+          const file = input.files?.[0];
+          if (file) void loadRules(file);
         });
         label.append(input);
         panel.append(label);
@@ -1341,15 +1358,24 @@
     }
   }
 
-  async function loadRules() {
+  async function loadRules(file) {
+    if (rulesLoading) return;
+    rulesLoading = true;
+    if (state.rulesError) {
+      state.rulesError = "";
+      renderPanel();
+    }
     try {
-      applyRules(await fetchPublicJson(DATA_URL));
+      if (!sqliteRules || typeof initSqlJs !== "function") throw new Error("請在 Tampermonkey 重新安裝腳本以載入 SQLite 元件");
+      const source = file ? { kind: "local_sqlite", path: file.name } :
+        { kind: "github_raw_sqlite", path: DATABASE_PATH, url: SQLITE_URL };
+      const bytes = await (file ? file.arrayBuffer() : fetchPublicBytes(SQLITE_URL));
+      applyRules(await sqliteRules.open(bytes, initSqlJs, source));
     } catch (error) {
-      try {
-        applyRules(JSON.parse(localStorage.getItem(RULES_CACHE) || "null"));
-      } catch (_) {
-        state.rulesError = `無法從 GitHub Raw 載入畢業規則（${error.message}）。`;
-      }
+      const label = file ? "本機 SQLite" : "GitHub Raw SQLite";
+      state.rulesError = `無法讀取 ${label}（${error.message}）。`;
+    } finally {
+      rulesLoading = false;
     }
     refresh(false);
   }
@@ -1362,7 +1388,7 @@
     createShell();
     renderPanel();
     updatePage();
-    void loadRules();
+    if (!isGrade() || profileData.departmentId) void loadRules();
     if (typeof GM_addValueChangeListener === "function") {
       GM_addValueChangeListener(TRANSCRIPT_KEY, (_name, _oldValue, _newValue, remote) => {
         if (!remote) return;
@@ -1374,7 +1400,10 @@
     new MutationObserver((mutations) => {
       if (mutations.every(({ target }) => panel.contains(target))) return;
       clearTimeout(pending);
-      pending = setTimeout(updatePage, 80);
+      pending = setTimeout(() => {
+        updatePage();
+        if (isSupportedPage() && !isGrade() && !state.rules && !state.rulesError) void loadRules();
+      }, 80);
     }).observe(document.getElementById("root") || document.body, { childList: true, subtree: true, characterData: true });
     document.addEventListener("change", (event) => {
       if (event.target.matches("main select[name=termid]")) setTimeout(updatePage, 80);

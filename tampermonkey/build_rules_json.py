@@ -14,8 +14,7 @@ from tempfile import NamedTemporaryFile
 
 DIRECTORY = Path(__file__).resolve().parent
 REPOSITORY = DIRECTORY.parent
-PREFERRED_DB = REPOSITORY / "cgu_courses_mysql" / "cgu_courses.db"
-DEFAULT_DB = PREFERRED_DB if PREFERRED_DB.is_file() else REPOSITORY / "cgu_courses.db"
+DEFAULT_DB = REPOSITORY / "cgu_courses.db"
 DEFAULT_OUTPUT = DIRECTORY / "data" / "rules.json"
 
 GENERAL_LABELS = {

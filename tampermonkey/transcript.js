@@ -62,7 +62,7 @@
       const grade = normalized(get("score"));
       if (credits > 0) record.passed = true;
       else if (/^(p|pass|passed|通過|及格|合格)$/.test(grade) && credits === 0) record.passed = true;
-      else if (credits === 0 && grade) record.passed = false;
+      else if (credits === 0 && /^(f|fail|failed|未通過|不及格|不合格|退選|停修)$/.test(grade)) record.passed = false;
       result.rows.push(record);
     }
     return result;

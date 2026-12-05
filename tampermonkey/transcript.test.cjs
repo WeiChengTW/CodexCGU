@@ -10,8 +10,9 @@ const table = (headers, rows) => ({
 test("imports school earned credits and preserves distinct transfer records for review", () => {
   const grades = table(["學年", "學期", "科目代號", "課程名稱", "成績", "實得學分"], [
     ["114", "1", "CS101", "程式設計", "81", "3"],
-    ["114", "1", "CS102", "資料結構", "57", "0"],
+    ["114", "1", "CS102", "資料結構", "不及格", "0"],
     ["114", "2", "PE001", "體育", "通過", "0"],
+    ["114", "2", "PE002", "體育二", "81", "0"],
     ["115", "1", "CS111", "軟體工程", "", ""],
   ]);
   const transfers = table(["Year", "Semester", "Course Code", "Course Title", "Credits", "Approved"], [
@@ -23,13 +24,14 @@ test("imports school earned credits and preserves distinct transfer records for 
   const record = readPage({ querySelector: (selector) => selector.includes("#tab0") ? grades : transfers });
   assert.equal(record.complete, true);
   assert.equal(record.reportedCredits, 3);
-  assert.equal(record.rows.length, 6);
+  assert.equal(record.rows.length, 7);
   assert.deepEqual(record.rows[0], { code: "CS101", name: "程式設計", term: "114-1", credits: 3, passed: true });
   assert.equal(record.rows[1].passed, false);
   assert.equal(record.rows[2].passed, true);
   assert.equal(record.rows[3].passed, undefined);
-  assert.equal(record.rows[4].recognized, true);
-  assert.equal(record.rows[5].status, "unconfirmed");
+  assert.equal(record.rows[4].passed, undefined);
+  assert.equal(record.rows[5].recognized, true);
+  assert.equal(record.rows[6].status, "unconfirmed");
 });
 
 test("rejects a table without the earned credit label instead of treating registered credits as earned", () => {

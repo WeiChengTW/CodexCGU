@@ -1459,7 +1459,7 @@
       const grade = normalized(get("score"));
       if (credits > 0) record.passed = true;
       else if (/^(p|pass|passed|通過|及格|合格)$/.test(grade) && credits === 0) record.passed = true;
-      else if (credits === 0 && grade) record.passed = false;
+      else if (credits === 0 && /^(f|fail|failed|未通過|不及格|不合格|退選|停修)$/.test(grade)) record.passed = false;
       result.rows.push(record);
     }
     return result;
@@ -1626,7 +1626,7 @@
 
   function currentProfile() {
     const profile = { ...profileData, ...profileData.records[profileKey()] };
-    if (!transcript || !state.rules || !graduation) return profile;
+    if (!transcript || !cohortReady() || transcript.cohort !== profileKey()) return profile;
     const keys = { rules: state.rules, transcript, cohort: profileKey(), allocations: profile.domainAllocations, track: profile.trackName };
     if (Object.entries(keys).some(([key, value]) => transcriptAnalysis?.[key] !== value)) {
       transcriptAnalysis = { ...keys, result: graduation.analyzeTranscript(state.rules, profile, transcript) };
@@ -2062,8 +2062,8 @@
     return resultsTerm;
   }
 
-  function refresh() {
-    persist();
+  function refresh(save = true) {
+    if (save) persist();
     renderPanel();
     updatePage();
   }
@@ -2297,6 +2297,13 @@
     if (field !== "programName") profileData.programName = "";
     const programs = getPrograms();
     if (programs.length === 1) profileData.programName = programs[0].programName;
+    if (transcript && !transcript.cohort && cohortReady()) {
+      try {
+        saveTranscript({ ...transcript, cohort: profileKey() });
+      } catch (_) {
+        transcriptNotice = "瀏覽器無法更新匯入紀錄。";
+      }
+    }
     refresh();
     panel.querySelector(`select[data-cohort="${field}"]`)?.focus();
   }
@@ -2305,6 +2312,11 @@
     return state.rules.programs.filter((program) => (
       String(program.departmentId) === profileData.departmentId && String(program.entryYear) === profileData.entryYear
     ));
+  }
+
+  function cohortReady() {
+    return graduation && state.rules && profileData.departmentId && profileData.entryYear &&
+      (getPrograms().length <= 1 || profileData.programName);
   }
 
   function renderProfile(profile) {
@@ -2371,7 +2383,7 @@
 
   function announce(message) {
     transcriptNotice = message;
-    refresh();
+    refresh(false);
   }
 
   function importTranscript() {
@@ -2382,7 +2394,7 @@
       return;
     }
     try {
-      saveTranscript(data);
+      saveTranscript(cohortReady() ? { ...data, cohort: profileKey() } : data);
       announce(`已讀取 ${data.rows.length} 筆成績或抵免紀錄。`);
     } catch (_) {
       announce("瀏覽器無法儲存匯入的成績。");
@@ -2427,13 +2439,27 @@
       actions.append(link);
     }
     if (transcript) actions.append(button("清除匯入紀錄", "", () => {
-      saveTranscript(null);
-      announce("已清除匯入紀錄。");
+      try {
+        saveTranscript(null);
+        announce("已清除匯入紀錄。");
+      } catch (_) {
+        announce("瀏覽器無法清除匯入紀錄。");
+      }
     }));
     section.append(actions);
     if (!transcript && isGrade()) section.append(el("p", "cgu-muted", "只在此瀏覽器保存課名、學期與實得學分等計算所需資料。"));
     if (transcript) {
       section.append(el("p", "", `成績表實得學分加總 ${formatNumber(transcript.reportedCredits)} 學分`));
+      if (cohortReady() && !profile?.analysis && transcript.cohort !== profileKey()) {
+        section.append(button("將匯入成績套用到目前系所與入學年", "", () => {
+          try {
+            saveTranscript({ ...transcript, cohort: profileKey() });
+            announce("已套用匯入成績。");
+          } catch (_) {
+            announce("瀏覽器無法更新匯入紀錄。");
+          }
+        }));
+      }
       if (transcript.skipped) section.append(el("p", "cgu-muted", `有 ${transcript.skipped} 筆表格欄位無法辨識。`));
     }
     if (transcriptNotice) {
@@ -2849,7 +2875,7 @@
         state.rulesError = `無法從 GitHub Raw 載入畢業規則（${error.message}）。`;
       }
     }
-    refresh();
+    refresh(false);
   }
 
   function boot() {
@@ -2865,7 +2891,7 @@
       GM_addValueChangeListener(TRANSCRIPT_KEY, (_name, _oldValue, _newValue, remote) => {
         if (!remote) return;
         readSavedTranscript();
-        refresh();
+        refresh(false);
       });
     }
     let pending;

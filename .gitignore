@@ -1,0 +1,48 @@
+# Local tool environments and downloaded engines
+.tools/
+node_modules/
+dist/
+.impeccable/account/
+.impeccable/bin/
+.impeccable/cache/
+.impeccable/mocks/
+.impeccable/questions/
+.impeccable/review/
+.impeccable/config.local.json
+
+# Browser and test artifacts
+playwright-report/
+test-results/
+blob-report/
+.playwright/
+.playwright-mcp/
+.chrome-devtools/
+screenshots/
+*.webm
+*.har
+
+# Local proxy captures and certificates
+*.flow
+*.flows
+*.pcap
+*.pem
+mitmproxy-ca-cert.cer
+
+# Local credentials and environment files
+.env
+.env.*
+!.env.example
+auth.json
+storage-state.json
+/data/
+/public/catalog.json
+
+# OS/editor files
+.DS_Store
+.idea/
+.vscode/
+
+# Course catalog database is an intentional project asset
+*.sqlite
+*.sqlite3
+!cgu_courses.db

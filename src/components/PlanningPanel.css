@@ -1,0 +1,385 @@
+.planning-panel {
+  --planning-ink: var(--ink, #2e241b);
+  --planning-muted: var(--muted, #766c62);
+  --planning-line: var(--line, #e8dcc8);
+  --planning-purple: var(--purple, #5b2a86);
+  --planning-paper: var(--paper, #fff8ec);
+  --planning-white: var(--white, #fff);
+  color: var(--planning-ink);
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.planning-section {
+  background: var(--planning-white);
+  border: 1px solid var(--planning-line);
+  border-radius: 14px;
+  min-width: 0;
+  padding: 18px;
+}
+
+.planning-section-heading {
+  align-items: flex-start;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.planning-section-heading h2 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  margin: 0;
+}
+
+.planning-status {
+  background: var(--planning-paper);
+  border-radius: 999px;
+  color: var(--planning-muted);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 9px;
+  white-space: nowrap;
+}
+
+.planning-status.is-danger {
+  background: #fbe8e5;
+  color: #9c302b;
+}
+
+.planning-timetable-scroll {
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.planning-timetable {
+  border-left: 1px solid var(--planning-line);
+  border-top: 1px solid var(--planning-line);
+  display: grid;
+}
+
+.planning-day-column {
+  display: grid;
+  grid-template-rows: 1.625rem;
+  grid-auto-rows: 2.375rem;
+  min-width: 0;
+}
+
+.planning-day,
+.planning-period,
+.planning-cell {
+  border-bottom: 1px solid var(--planning-line);
+  border-right: 1px solid var(--planning-line);
+}
+
+.planning-day,
+.planning-period {
+  align-items: center;
+  color: var(--planning-muted);
+  display: flex;
+  font-size: 11px;
+  justify-content: center;
+}
+
+.planning-day {
+  background: var(--planning-paper);
+  font-weight: 700;
+  grid-column: 1 / -1;
+}
+
+.planning-period {
+  background: var(--planning-paper);
+  font-family: "JetBrains Mono", "SFMono-Regular", monospace;
+}
+
+.planning-cell {
+  background: #fffdf9;
+  grid-column: 1 / -1;
+}
+
+.planning-filter-toggle {
+  margin-bottom: 10px;
+}
+
+.planning-filter-hint {
+  color: var(--planning-muted);
+  font-size: 13px;
+  margin: 0 0 10px;
+}
+
+.planning-timetable.is-filtering .planning-day-column {
+  grid-auto-rows: 2.75rem;
+}
+
+.planning-time-choice {
+  border-top: 0;
+  border-left: 0;
+  color: var(--planning-purple);
+  font-size: 13px;
+}
+
+.planning-time-choice:hover {
+  background: #f3e9fa;
+}
+
+.planning-time-choice[aria-pressed='true'] {
+  background: var(--planning-purple);
+  color: var(--planning-white);
+  font-weight: 700;
+}
+
+.planning-time-choice:focus-visible {
+  outline-offset: -3px;
+}
+
+.planning-block {
+  align-items: flex-start;
+  background: #ffd273;
+  border: 1px solid #dfa22f;
+  border-radius: 8px;
+  color: var(--planning-ink);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  font: inherit;
+  gap: 2px;
+  justify-content: center;
+  line-height: 1.1;
+  margin: 3px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px 4px;
+  position: relative;
+  text-align: left;
+  transition: background-color 160ms ease, border-color 160ms ease;
+  z-index: 2;
+}
+
+.planning-block span,
+.planning-block small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+}
+
+.planning-block span {
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.planning-block small {
+  font-family: "JetBrains Mono", "SFMono-Regular", monospace;
+  font-size: 9px;
+}
+
+.planning-block:hover {
+  border-color: var(--planning-purple);
+}
+
+.planning-block.is-conflicted {
+  background: #fbe8e5;
+  border-color: var(--danger, #d9504b);
+  color: #8f2d28;
+}
+
+.planning-block.is-active {
+  outline: 2px solid var(--planning-purple);
+  outline-offset: 0;
+  z-index: 3;
+}
+
+.planning-block:focus-visible,
+.planning-course-summary:focus-visible,
+.planning-remove:focus-visible,
+.planning-timetable-scroll:focus-visible {
+  outline: 3px solid var(--planning-purple);
+  outline-offset: 2px;
+}
+
+.planning-empty,
+.planning-unscheduled {
+  color: var(--planning-muted);
+  font-size: 13px;
+  margin: 12px 0 0;
+}
+
+.planning-unscheduled {
+  background: #fff5e7;
+  border-radius: 8px;
+  color: #8d5800;
+  padding: 9px 10px;
+}
+
+.planning-course-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.planning-course-item {
+  align-items: center;
+  border-top: 1px solid var(--planning-line);
+  display: flex;
+  gap: 8px;
+  padding: 10px 0;
+}
+
+.planning-course-item:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.planning-course-item.is-active {
+  background: #f5eef9;
+  border-radius: 8px;
+  margin: 0 -8px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.planning-course-item.is-conflicted .planning-course-code {
+  background: #fbe8e5;
+  color: #9c302b;
+}
+
+.planning-course-summary {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  min-width: 0;
+  padding: 2px 0;
+  text-align: left;
+}
+
+.planning-course-code {
+  background: var(--planning-paper);
+  border-radius: 5px;
+  color: var(--planning-purple);
+  flex: 0 0 66px;
+  font-family: "JetBrains Mono", "SFMono-Regular", monospace;
+  font-size: 10px;
+  padding: 6px 4px;
+  text-align: center;
+}
+
+.planning-course-count {
+  color: var(--planning-muted);
+  font-size: 12px;
+}
+
+.planning-course-content .planning-conflict-label {
+  color: #9c302b;
+  font-weight: 700;
+}
+
+.planning-course-content {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.planning-course-content strong,
+.planning-course-content small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.planning-course-content strong {
+  font-size: 14px;
+}
+
+.planning-course-content small {
+  color: var(--planning-muted);
+  font-size: 11px;
+}
+
+.planning-remove {
+  background: transparent;
+  border: 1px solid #e4cfc8;
+  border-radius: 6px;
+  color: #9c302b;
+  cursor: pointer;
+  flex: 0 0 auto;
+  font-size: 11px;
+  min-height: 32px;
+  padding: 5px 7px;
+}
+
+.planning-remove:hover {
+  background: #fbe8e5;
+}
+
+.planning-conflict-message {
+  background: #fbe8e5;
+  border: 1px solid #ebbbb5;
+  border-radius: 8px;
+  color: #8f2d28;
+  font-size: 12px;
+  margin-top: 12px;
+  padding: 10px;
+}
+
+.planning-conflict-message strong {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.planning-conflict-message ul {
+  margin: 0;
+  padding-left: 17px;
+}
+
+.planning-summary {
+  padding-bottom: 16px;
+}
+
+.planning-metrics {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+}
+
+.planning-metrics div {
+  background: var(--planning-paper);
+  border-radius: 8px;
+  padding: 9px;
+}
+
+.planning-metrics dt {
+  color: var(--planning-muted);
+  font-size: 11px;
+}
+
+.planning-metrics dd {
+  color: var(--planning-purple);
+  font-family: "JetBrains Mono", "SFMono-Regular", monospace;
+  font-size: 20px;
+  font-weight: 800;
+  margin: 4px 0 0;
+}
+
+@media (max-width: 720px) {
+  .planning-section {
+    padding: 14px;
+  }
+
+  .planning-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .planning-block {
+    transition: none;
+  }
+}

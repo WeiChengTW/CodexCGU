@@ -4,7 +4,7 @@ import { mkdirSync, rmSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { chromium, type BrowserContext } from 'playwright'
 import { AuditError, auditSavedStudent, runAudit } from './audit.ts'
-import { browserProfile, canRestoreStudent, endStudentSession, restoreStudent, resumeStudent, saveStudentImport, studentByNumber, studentByToken } from './student-store.ts'
+import { browserProfile, endStudentSession, saveStudentImport, studentByNumber, studentByToken } from './student-store.ts'
 import { CourseError, sectionById, sectionsByName, termCourses } from './course.ts'
 import { collectHistory, HistoryError, parseStudentDetails, parseStudentName, parseStudentNumber, readGrades, readHistory, termFromLabel } from './cgu-history.ts'
 import type { AuditCourse, CourseRecord, GradeRecord, StudentProfile, SyncState } from '../src/sync-types.ts'
@@ -93,11 +93,9 @@ type ImportSession = {
   browser: BrowserContext | null
   expiresAt: number
   requestedYear?: number
-  refresh: boolean
   studentNumber?: string
   studentName?: string
   grades?: GradeRecord[] | null
-  savedUserId?: string
 }
 
 function summarize(student: DatabaseSync, user: Parameters<typeof auditSavedStudent>[1]) {
@@ -142,26 +140,29 @@ export function createSyncMiddleware() {
       }
       const context = browser
       const page = context.pages()[0] ?? await context.newPage()
+      let browserClosed = false
+      let waitingForStudentNumber = false
+      context.once('close', () => { browserClosed = true })
       await page.goto(historyUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 })
       const deadline = Date.now() + 180_000
-      while (Date.now() < deadline && active === session) {
+      while (Date.now() < deadline && active === session && !browserClosed) {
         for (const tab of context.pages()) {
           const url = new URL(tab.url())
           if (url.origin !== 'https://catalog.cgu.edu.tw' || url.pathname.replace(/\/$/, '') !== '/stucourse') continue
           if (await readHistory(tab)) {
             const studentLabels = await tab.locator('.col-lg-6:visible').allTextContents()
             const studentNumber = parseStudentNumber(studentLabels)
-            if (!studentNumber) throw new HistoryError('無法從 iCGU 確認帳號學號，請確認修課頁已顯示學籍資料，再重新同步。')
-            const saved = studentByNumber(studentNumber)
-            if (saved?.gradesAvailable && !session.refresh) {
-              session.savedUserId = saved.id
-              session.state = { ...idle, status: 'restored', message: '已讀取上次儲存的修課與學分資料。' }
-              return
+            if (!studentNumber) {
+              waitingForStudentNumber = true
+              session.state = { ...session.state, message: '正在等待 iCGU 顯示學籍資料，請保持校方視窗開啟。' }
+              continue
             }
+            if (active !== session) return
+            const saved = studentByNumber(studentNumber)
             session.studentNumber = studentNumber
             session.studentName = parseStudentName(studentLabels)
             const suggestedProfile = parseStudentDetails(studentLabels, readOptions())
-            const entryYear = session.requestedYear ?? saved?.entryYear ?? suggestedProfile.entryYear
+            const entryYear = session.requestedYear ?? suggestedProfile.entryYear
             const history = await collectHistory(tab, (term, index, total) => {
               session.state = { ...session.state, message: `正在讀取 ${term} 學期（${index}/${total}）…` }
               console.info(`[iCGU] 正在讀取第 ${index}/${total} 個學期。`)
@@ -196,7 +197,7 @@ export function createSyncMiddleware() {
               status: 'complete',
               message: `已讀取 ${history.length} 個學期，共匯入 ${uniqueRecords.length} 筆修課紀錄、${gradeMessage}。`,
               records: uniqueRecords,
-              profile: saved ? { entryYear: saved.entryYear, departmentId: saved.departmentId, honors: saved.honors } : null,
+              profile: null,
               suggestedProfile: { ...suggestedProfile, entryYear },
               importedFromYear: entryYear,
             }
@@ -206,7 +207,12 @@ export function createSyncMiddleware() {
         }
         await new Promise((resolve) => setTimeout(resolve, 1_000))
       }
-      if (active === session) session.state = { ...idle, status: 'error', message: '在校方視窗完成登入後，請確認修課紀錄表已載入，再試一次。' }
+      if (active === session) {
+        const message = browserClosed ? '校方登入視窗已關閉，請重新登入。' : waitingForStudentNumber
+          ? '等候 iCGU 學籍資料逾時，請確認修課頁已顯示學號，再試一次。'
+          : '在校方視窗完成登入後，請確認修課紀錄表已載入，再試一次。'
+        session.state = { ...idle, status: 'error', message }
+      }
     } catch (error) {
       const message = error instanceof HistoryError ? error.message : '無法完成修課同步。請確認 Chrome 仍開啟且 iCGU 可連線，再試一次。'
       if (active === session) {
@@ -235,16 +241,7 @@ export function createSyncMiddleware() {
       return json(response, user ? {
         name: user.name, loggedIn: true, syncedAt: user.syncedAt,
         profile: { entryYear: user.entryYear, departmentId: user.departmentId, honors: user.honors },
-      } : { name: '', loggedIn: false, canRestore: canRestoreStudent() })
-    }
-    if (request.method === 'POST' && request.url === '/api/auth/restore') {
-      if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress ?? '')) {
-        return json(response, { error: '請從本機恢復既有資料。' }, 403)
-      }
-      const key = randomBytes(32).toString('hex')
-      if (!restoreStudent(key, summarize)) return json(response, { error: '找不到可移轉的本機紀錄，請先登入 iCGU。' }, 404)
-      response.setHeader('Set-Cookie', userCookie(key))
-      return json(response, { ok: true })
+      } : { name: '', loggedIn: false })
     }
     if (request.method === 'GET' && request.url === '/api/sections') {
       try {
@@ -287,16 +284,7 @@ export function createSyncMiddleware() {
       }
     }
     if (request.method === 'GET' && request.url === '/api/auth/options') return json(response, readOptions())
-    if (request.method === 'GET' && request.url === '/api/auth/status') {
-      if (session?.savedUserId && token) {
-        const key = randomBytes(32).toString('hex')
-        if (!resumeStudent(session.savedUserId, key)) return json(response, { error: '找不到上次儲存的資料。' }, 409)
-        if (userToken) endStudentSession(userToken)
-        response.setHeader('Set-Cookie', userCookie(key))
-        sessions.delete(token)
-      }
-      return json(response, session?.state ?? idle)
-    }
+    if (request.method === 'GET' && request.url === '/api/auth/status') return json(response, session?.state ?? idle)
 
     if (request.method === 'POST' && request.url === '/api/auth/start') {
       const payload = await readPayload(request)
@@ -314,7 +302,6 @@ export function createSyncMiddleware() {
         browser: null,
         expiresAt: Date.now() + 30 * 60 * 1000,
         requestedYear,
-        refresh: payload.refresh === true,
       }
       sessions.set(key, next)
       active = next

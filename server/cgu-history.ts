@@ -74,8 +74,8 @@ const departmentAliases: Readonly<Record<string, string>> = {
 
 // 校方學籍欄格式：「資工系12級甲班 B1200000 姓名」
 function studentLabel(labels: string[]) {
-  const matches = new Set(labels.map((label) => label.replace(/\s+/g, ' ').trim()).filter((label) =>
-    /^[^\d\s]+\s*\d{2,3}級\S*班\s+[A-Z]\d{7,9}\s+\S/i.test(label)))
+  const matches = new Set(labels.map((label) => label.normalize('NFKC').replace(/\s+/g, ' ').trim()).filter((label) =>
+    /^[^\d\s]+\s*\d{2,3}級\s*\S*班\s+[A-Z]\d{7,9}\s+\S/i.test(label)))
   return matches.size === 1 ? [...matches][0] : null
 }
 

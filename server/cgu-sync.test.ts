@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseCourseRows } from './cgu-sync.ts'
-import { parseGradeRows, parseStudentDetails, parseStudentName, parseTransferRows, isTermInRange } from './cgu-history.ts'
+import { parseGradeRows, parseStudentDetails, parseStudentName, parseStudentNumber, parseTransferRows, isTermInRange } from './cgu-history.ts'
 
 test('parses approved credit transfers as passed courses, unapproved ones as not passed', () => {
   assert.deepEqual(parseTransferRows([
@@ -44,6 +44,18 @@ test('prefills entry year and department from the iCGU class label', () => {
 test('reads the student name from the iCGU class label', () => {
   assert.equal(parseStudentName(['資工系12級甲班 B1200000 測試學生']), '測試學生')
   assert.equal(parseStudentName(['其他文字']), '')
+})
+
+test('reads the school identity when the class label contains full-width digits or space between cohort and class', () => {
+  const labels = ['資工系１２級　甲班　ｂ１２０００００　測試學生']
+  assert.equal(parseStudentNumber(labels), 'B1200000')
+  assert.equal(parseStudentName(labels), '測試學生')
+  assert.deepEqual(parseStudentDetails(labels, profileOptions), { entryYear: 112, departmentId: 4 })
+})
+
+test('an unrelated student number or conflicting labels cannot identify the signed-in student', () => {
+  assert.equal(parseStudentNumber(['選課結果 B1200000 測試學生']), '')
+  assert.equal(parseStudentNumber(['資工系12級甲班 B1200000 測試學生', '資工系12級乙班 B1200001 另一名學生']), '')
 })
 
 test('does not guess an unknown department or entry year', () => {

@@ -46,38 +46,27 @@ function temporaryStudentDirectory(t: TestContext) {
   return join(directory, 'student-records.sqlite')
 }
 
-test('adopts one local import, restores saved credit details after restart and keeps them after logout', async (t) => {
+test('a saved account requires iCGU login after logout, while keeping credit details', async (t) => {
   const path = temporaryStudentDirectory(t)
-  const db = new DatabaseSync(path)
-  db.exec(`
-    CREATE TABLE student_imports (id TEXT PRIMARY KEY, imported_at TEXT, entry_year INTEGER, department_id INTEGER, honors INTEGER, student_name TEXT);
-    CREATE TABLE imported_courses (import_id TEXT, row_index INTEGER, term TEXT, course_name TEXT, credits REAL, grade TEXT, code TEXT, section_id TEXT, provider TEXT);
-    CREATE TABLE imported_grades (import_id TEXT, row_index INTEGER, term TEXT, code TEXT, course_name TEXT, score TEXT, passed INTEGER, credits REAL, note TEXT);
-    INSERT INTO student_imports VALUES ('confirmed', '2026-12-04', 112, 4, 0, '合成學生');
-    INSERT INTO student_imports VALUES ('draft', '2026-12-05', NULL, NULL, NULL, '另一位學生');
-    INSERT INTO imported_grades VALUES ('confirmed', 0, '112-1', 'TEST101', '離散數學', '90', 1, 3, '');
-    INSERT INTO imported_grades VALUES ('draft', 0, '114-1', 'TEST201', '另一門課', '90', 1, 3, '');
-  `)
-  db.close()
-
-  const middleware = createSyncMiddleware()
-  const initial = await call(middleware, '/api/me')
-  assert.equal(initial.body.loggedIn, false)
-  assert.equal(initial.body.canRestore, true)
-  assert.equal((await call(middleware, '/api/audit')).status, 401)
-  const restored = await call(middleware, '/api/auth/restore', 'POST')
-  assert.equal(restored.status, 200)
-  assert.ok(restored.cookie.startsWith('cgu_user='))
+  const token = 'a'.repeat(64)
+  const cookie = `cgu_user=${token}`
+  const profile = { entryYear: 112, departmentId: 4, honors: false }
+  const grades = [{ term: '112-1', code: 'TEST101', courseName: '離散數學', score: '90', passed: true, credits: 3, note: '' }]
+  assert.equal(saveStudentImport({
+    id: 'confirmed', number: 'B1200000', name: '合成學生', records: [], grades,
+  }, profile, token, auditSavedStudent), true)
 
   const restarted = createSyncMiddleware()
-  assert.equal((await call(restarted, '/api/me', 'GET', restored.cookie)).body.name, '合成學生')
-  const audit = await call(restarted, '/api/audit', 'GET', restored.cookie)
+  assert.equal((await call(restarted, '/api/me', 'GET', cookie)).body.name, '合成學生')
+  const audit = await call(restarted, '/api/audit', 'GET', cookie)
   assert.equal(audit.status, 200)
   assert.ok(JSON.stringify(audit.body.buckets).includes('離散數學'))
-  assert.ok(!JSON.stringify(audit.body).includes('另一門課'))
-  assert.equal((await call(restarted, '/api/auth/logout', 'POST', restored.cookie)).status, 200)
-  assert.equal((await call(restarted, '/api/audit', 'GET', restored.cookie)).status, 401)
-  assert.equal((await call(restarted, '/api/me')).body.canRestore, false)
+  assert.equal((await call(restarted, '/api/auth/logout', 'POST', cookie)).status, 200)
+  assert.equal((await call(restarted, '/api/audit', 'GET', cookie)).status, 401)
+  assert.deepEqual((await call(restarted, '/api/me')).body, { name: '', loggedIn: false })
+  const restore = await call(restarted, '/api/auth/restore', 'POST')
+  assert.equal(restore.status, 404)
+  assert.equal(restore.cookie, '')
 
   const saved = new DatabaseSync(path, { readOnly: true })
   try {

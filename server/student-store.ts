@@ -107,39 +107,11 @@ function findStudent(column: 'student_number' | 'auth_hash', value: string): Sav
 export const studentByToken = (token: string) => findStudent('auth_hash', hashToken(token))
 export const studentByNumber = (number: string) => findStudent('student_number', number)
 
-export function resumeStudent(id: string, token: string) {
-  const db = openWritable()
-  try {
-    return Number(db.prepare('UPDATE user SET auth_hash = ? WHERE id = ?').run(hashToken(token), id).changes) === 1
-  } finally {
-    db.close()
-  }
-}
-
 export function endStudentSession(token: string) {
   if (!studentByToken(token)) return
   const db = openWritable()
   try {
     db.prepare('UPDATE user SET auth_hash = NULL WHERE auth_hash = ?').run(hashToken(token))
-  } finally {
-    db.close()
-  }
-}
-
-function legacyImport(db: DatabaseSync) {
-  if (!tableExists(db, 'student_imports') ||
-      (tableExists(db, 'user') && db.prepare('SELECT 1 FROM user LIMIT 1').get())) return null
-  const confirmed = db.prepare(`SELECT * FROM student_imports
-    WHERE department_id IS NOT NULL AND entry_year IS NOT NULL AND honors IS NOT NULL
-    ORDER BY imported_at DESC, rowid DESC LIMIT 2`).all()
-  return confirmed.length === 1 ? confirmed[0] : null
-}
-
-export function canRestoreStudent() {
-  if (!existsSync(databasePath())) return false
-  const db = openStudentDb()
-  try {
-    return !!legacyImport(db)
   } finally {
     db.close()
   }
@@ -157,28 +129,6 @@ function writeStudent(db: DatabaseSync, user: SavedStudent, token: string, numbe
     user.id, number, user.name, user.departmentId, user.entryYear, Number(user.honors), user.importId,
     user.syncedAt, Number(user.gradesAvailable), credits === null ? null : JSON.stringify(credits), hashToken(token),
   )
-}
-
-export function restoreStudent(token: string, summarize: Summarize) {
-  if (!existsSync(databasePath())) return false
-  const db = openWritable()
-  try {
-    db.exec('BEGIN IMMEDIATE')
-    const data = legacyImport(db)
-    if (!data) return false
-    createSchema(db)
-    const id = String(data.id)
-    const user: SavedStudent = {
-      id, importId: id, name: String(data.student_name ?? ''), entryYear: Number(data.entry_year),
-      departmentId: Number(data.department_id), honors: Boolean(data.honors), syncedAt: String(data.imported_at),
-      gradesAvailable: !!db.prepare('SELECT 1 FROM imported_grades WHERE import_id = ? LIMIT 1').get(id),
-    }
-    writeStudent(db, user, token, null, summarize)
-    db.exec('COMMIT')
-    return true
-  } finally {
-    db.close()
-  }
 }
 
 export function saveStudentImport(data: StudentImport, profile: StudentProfile, token: string, summarize: Summarize) {

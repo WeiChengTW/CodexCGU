@@ -1,0 +1,135 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { assignDomains, buildAudit, normalizeName, type Rules } from './audit.ts'
+
+test('assigns cross-domain courses to satisfy the most domains, and respects user choices', () => {
+  const rule = { domains: ['系統', '網路', '應用'], minCount: 2, minCredits: 6 }
+  const items = [
+    { key: 'A', credits: 3, options: ['系統'] },
+    { key: 'B', credits: 3, options: ['系統', '網路'] },
+    { key: 'C', credits: 3, options: ['網路'] },
+    { key: 'D', credits: 3, options: ['網路', '系統'] },
+  ]
+  const auto = assignDomains(items, rule, {})
+  assert.equal(auto.totals.get('系統'), 6)
+  assert.equal(auto.totals.get('網路'), 6)
+  const manual = assignDomains(items, rule, { B: '網路', D: '網路' })
+  assert.equal(manual.totals.get('網路'), 9)
+  assert.equal(manual.assignment.get('B')?.source, 'user')
+  assert.equal(assignDomains(items, rule, { B: '不存在的領域' }).assignment.get('B')?.source, 'auto')
+})
+import type { AuditCourse } from '../src/sync-types.ts'
+
+const map = (rows: [string, number, string][]) => new Map(rows.map(([name, credits, category]) => [normalizeName(name), { name, credits, category }]))
+
+const rules: Rules = {
+  departmentName: '測試學系',
+  graduationCredits: 20,
+  caps: { required: 6, elective: 3, external: 3, english: 2, core_arts: 2, core_civic: 2, multi: 4, honors_advanced: 0, free: 1 },
+  dept: map([['體育', 0, 'required'], ['必修甲', 3, 'required'], ['必修乙', 3, 'required'], ['選修甲', 3, 'elective'], ['選修乙', 3, 'elective'], ['選修丙', 3, 'elective']]),
+  general: map([['基礎英文（A）', 2, 'english'], ['藝術課', 2, 'core_arts_humanities'], ['社會課', 2, 'core_civic_social'], ['人文多元', 2, 'multi_humanities_arts'], ['自然多元', 2, 'multi_natural_sciences']]),
+  honors: map([['批判性思考：品德與幸福', 3, 'common_required']]),
+  otherDept: new Set(),
+  externalLimited: true,
+  domainRule: null,
+  honorsEnabled: true,
+  notes: [],
+}
+
+const course = (name: string, credits: number, status: AuditCourse['status'] = 'passed', term = '113-1'): AuditCourse =>
+  ({ term, code: name.startsWith('批判') ? 'HN0001' : 'XX0000', name, credits, status })
+
+test('caps each bucket, spills into free credits, then reports overflow', () => {
+  const result = buildAudit(rules, [
+    course('必修甲', 3), course('選修甲', 3), course('選修乙', 3), course('選修丙', 3), course('基礎英文(A)', 2), course('體育大一(1)', 0),
+  ], false)
+  const elective = result.buckets.find((bucket) => bucket.key === 'elective')
+  assert.equal(elective?.counted, 3)
+  assert.equal(result.buckets.find((bucket) => bucket.key === 'free')?.counted, 1)
+  assert.deepEqual(result.overflow.map(({ name, credits }) => [name, credits]), [['選修乙', 2], ['選修丙', 3]])
+  assert.equal(result.buckets.find((bucket) => bucket.key === 'english')?.counted, 2, '全形/半形括號要能對上')
+  assert.deepEqual(result.missingRequired.map(({ name }) => name), ['必修乙'])
+  // 每類的明細：採計多少、超修多少、從哪類移入
+  assert.deepEqual(elective?.items.map(({ name, credits, overflow }) => [name, credits, overflow]),
+    [['選修甲', 3, false], ['選修乙', 2, true], ['選修丙', 3, true]])
+  assert.deepEqual(result.buckets.find((bucket) => bucket.key === 'free')?.items.map(({ name, credits, note }) => [name, credits, note]),
+    [['選修乙', 1, '由「系選修」超出移入']])
+})
+
+test('honors English courses count first, so the regular English course is the overflow', () => {
+  const english = { ...rules, honors: map([['英文專修學習', 1, 'common_required']]) }
+  const result = buildAudit(english, [
+    { term: '112-1', code: 'GE1001', name: '基礎英文(A)', credits: 2, status: 'passed' },
+    { term: '112-2', code: 'HN0003', name: '英文專修學習', credits: 1, status: 'passed' },
+    { term: '113-1', code: 'HN0003', name: '英文專修學習', credits: 1, status: 'passed' },
+  ], false)
+  assert.deepEqual(result.overflow.map(({ name, credits }) => [name, credits]), [['基礎英文(A)', 1]])
+})
+
+test('in-progress courses only count when the toggle is on', () => {
+  const courses = [course('必修甲', 3), course('必修乙', 3, 'in_progress', '115-1')]
+  assert.equal(buildAudit(rules, courses, false).graduation.counted, 3)
+  const withCurrent = buildAudit(rules, courses, true)
+  assert.equal(withCurrent.graduation.counted, 6)
+  assert.equal(withCurrent.graduation.inProgress, 3)
+  assert.deepEqual(withCurrent.missingRequired.map(({ name }) => name), ['體育'])
+})
+
+test('honors critical thinking fills whichever core domain is short, failed courses never count', () => {
+  const result = buildAudit(rules, [course('藝術課', 2), course('批判性思考：品德與幸福', 3), course('必修甲', 3, 'failed')], false)
+  assert.equal(result.buckets.find((bucket) => bucket.key === 'core_civic')?.counted, 2)
+  assert.equal(result.buckets.find((bucket) => bucket.key === 'free')?.counted, 1)
+  assert.equal(result.buckets.find((bucket) => bucket.key === 'required')?.counted, 0)
+})
+
+test('suggests multi courses from untaken domains until three domains are covered', () => {
+  const result = buildAudit(rules, [course('人文多元', 2)], false)
+  const multi = result.suggestions.find((item) => item.label.startsWith('通識：多元'))
+  assert.deepEqual(multi?.courses.map(({ name }) => name), ['自然多元'])
+  assert.match(multi?.label ?? '', /還需 2 個新領域/)
+})
+
+test('a course named with an extra 學 counts as the curriculum required course', () => {
+  const result = buildAudit({ ...rules, dept: map([['普通物理(1)', 3, 'required']]), otherDept: new Set(['普通物理學(1)']) }, [course('普通物理學(1)', 3)], false)
+  assert.equal(result.buckets.find((bucket) => bucket.key === 'required')?.counted, 3)
+  assert.deepEqual(result.missingRequired, [])
+})
+
+test('lists taken courses whose names contain a missing required course name for the user to confirm', () => {
+  const result = buildAudit({ ...rules, dept: map([['計算機概論(1)', 3, 'required']]), otherDept: new Set(['計算機概論與程式設計(1)']) }, [course('計算機概論與程式設計(1)', 3)], false)
+  assert.deepEqual(result.possibleMatches.map(({ required, taken }) => [required, taken]), [['計算機概論(1)', '計算機概論與程式設計(1)']])
+})
+
+test('honors advanced courses count as outside electives, and only track honors progress without adding to the total', () => {
+  const result = buildAudit({ ...rules, caps: { ...rules.caps, honors_advanced: 3 }, honors: map([['物聯網個案', 3, 'college_advanced']]) },
+    [{ ...course('物聯網個案', 3), code: 'HN3003' }], false)
+  const bucket = (key: string) => result.buckets.find((item) => item.key === key)
+  assert.equal(bucket('elective')?.counted, 3)
+  assert.equal(bucket('honors_advanced')?.counted, 3)
+  assert.equal(result.graduation.counted, 3, '榮譽學程進度不重複加總')
+})
+
+test('a department course that waives a general course fills the multi requirement without adding to the graduation total', () => {
+  const result = buildAudit({ ...rules, dept: map([['AI程式語言', 3, 'required']]), general: map([['人工智慧概論', 1, 'multi_computing']]),
+    waivers: [{ from: 'AI程式語言', to: '人工智慧概論', credits: 1 }] }, [course('AI程式語言', 3)], false)
+  const multi = result.buckets.find((bucket) => bucket.key === 'multi')
+  assert.equal(multi?.counted, 1)
+  assert.match(multi?.items[0].note ?? '', /抵免/)
+  assert.deepEqual(result.multiDomains.taken, ['運算思維'])
+  assert.equal(result.graduation.counted, 3, '抵免的 1 學分不加進畢業總學分')
+})
+
+test('台 and 臺 are the same character when matching course names', () => {
+  const result = buildAudit({ ...rules, general: map([['臺灣詩．鄉土情', 2, 'core_arts_humanities']]) }, [course('台灣詩．鄉土情', 2)], false)
+  assert.equal(result.buckets.find((bucket) => bucket.key === 'core_arts')?.counted, 2)
+  assert.deepEqual(result.unclassified, [])
+})
+
+test('whole-credit courses fill a cap first and fractional credits stay at two decimals', () => {
+  const result = buildAudit(rules, [course("人文多元", 0.3, "passed", "112-1"), course("自然多元", 2), course("人文多元", 1.7)], false)
+  const multi = result.buckets.find((bucket) => bucket.key === 'multi')!
+  // 上限 4：整數的 2 學分先採計，零頭 0.3 + 1.7 再補滿，不會變成 1.6999…
+  assert.deepEqual(multi.items.map((item) => item.credits), [0.3, 2, 1.7])
+  assert.ok(result.buckets.every((bucket) => bucket.items.every((item) => Number.isInteger(item.credits * 100))))
+  assert.equal(result.graduation.counted, 4)
+})

@@ -1,6 +1,59 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseCourseRows } from './cgu-sync.ts'
+import { parseGradeRows, parseStudentDetails, parseStudentName, parseTransferRows, isTermInRange } from './cgu-history.ts'
+
+test('parses approved credit transfers as passed courses, unapproved ones as not passed', () => {
+  assert.deepEqual(parseTransferRows([
+    { CCOURSENAME: '微積分(1)', CREDITS: 3, ACADMICYEAR: 112, ACADMICTERM: '1', APPROVED: 3, CALL_ID: 'CE1001' },
+    { CCOURSENAME: '普通物理(1)', CREDITS: 3, ACADMICYEAR: 112, ACADMICTERM: '1', APPROVED: 0, CALL_ID: 'CE1002' },
+  ]), [
+    { term: '112-1', code: 'CE1001', courseName: '微積分(1)', score: '抵免', passed: true, credits: 3, note: '抵免' },
+    { term: '112-1', code: 'CE1002', courseName: '普通物理(1)', score: '抵免', passed: false, credits: 0, note: '抵免' },
+  ])
+  assert.throws(() => parseTransferRows(null))
+})
+
+test('parses iCGU GetStudentGrade rows and rejects unexpected shapes', () => {
+  assert.deepEqual(parseGradeRows([
+    { ACADMICYEAR: 114, ACADMICTERM: '2', CALL_ID: 'HN0003', CCOURSENAME: '英文專修學習', SCORE: '88', PASS: '1', CREDIT: '1', FOOTNOTES: null },
+    { ACADMICYEAR: 113, ACADMICTERM: '1', CALL_ID: 'IT1000', CCOURSENAME: '測試課程', SCORE: '40', PASS: '0', CREDIT: '0', FOOTNOTES: '重修' },
+    // 實站不及格的課：CREDIT 是 "--"
+    { ACADMICYEAR: 112, ACADMICTERM: '2', CALL_ID: 'IT1018', CCOURSENAME: '離散數學', SCORE: '53', PASS: '0', CREDIT: '--', COURSECREDITS: 3, FOOTNOTES: null },
+  ]), [
+    { term: '114-2', code: 'HN0003', courseName: '英文專修學習', score: '88', passed: true, credits: 1, note: '' },
+    { term: '113-1', code: 'IT1000', courseName: '測試課程', score: '40', passed: false, credits: 0, note: '重修' },
+    { term: '112-2', code: 'IT1018', courseName: '離散數學', score: '53', passed: false, credits: 3, note: '' },
+  ])
+  assert.throws(() => parseGradeRows({ error: 'unauthorized' }))
+  assert.throws(() => parseGradeRows([{ ACADMICYEAR: 114, ACADMICTERM: '2', CREDIT: '1' }]))
+})
+
+const profileOptions = {
+  years: [115, 114, 113, 112],
+  departments: [{ id: 4, name: '資訊工程學系' }, { id: 11, name: '資訊管理學系' }],
+}
+
+test('prefills entry year and department from the iCGU class label', () => {
+  assert.deepEqual(parseStudentDetails(['資工系12級甲班 B1200000 測試學生'], profileOptions), {
+    entryYear: 112,
+    departmentId: 4,
+  })
+})
+
+test('reads the student name from the iCGU class label', () => {
+  assert.equal(parseStudentName(['資工系12級甲班 B1200000 測試學生']), '測試學生')
+  assert.equal(parseStudentName(['其他文字']), '')
+})
+
+test('does not guess an unknown department or entry year', () => {
+  assert.deepEqual(parseStudentDetails(['未知系11級乙班 B1100000 測試學生'], profileOptions), {})
+})
+
+test('includes all terms from the entry year onward, including summer', () => {
+  assert.deepEqual(['115-1', '112-3', '112-2', '112-1', '111-3'].filter((term) => isTermInRange(term, 112)),
+    ['115-1', '112-3', '112-2', '112-1'])
+})
 
 test('parses visible course table rows into normalized records', () => {
   const records = parseCourseRows([

@@ -1,12 +1,104 @@
 import type { Locator, Page } from 'playwright'
+import type { GradeRecord, ProfileOptions, StudentProfile } from '../src/sync-types.ts'
 
 export class HistoryError extends Error {}
+
+// iCGU 成績頁 (/stugrade) 載入時呼叫的 API，一次回傳所有學期成績。
+export function parseGradeRows(value: unknown): GradeRecord[] {
+  if (!Array.isArray(value)) throw new HistoryError('成績資料格式不符，請重新同步。')
+  return value.map((row) => {
+    const term = `${row?.ACADMICYEAR}-${row?.ACADMICTERM}`
+    // 不及格的課 CREDIT 是 "--"（實得 0 學分），改用課程學分 COURSECREDITS
+    const credits = Number.isFinite(Number(row?.CREDIT)) ? Number(row.CREDIT) : Number(row?.COURSECREDITS)
+    if (!termFromLabel(term) || typeof row.CALL_ID !== 'string' || !row.CALL_ID.trim() || !Number.isFinite(credits)) {
+      throw new HistoryError('成績資料格式不符，請重新同步。')
+    }
+    return {
+      term,
+      code: row.CALL_ID.trim(),
+      courseName: String(row.CCOURSENAME ?? '').trim(),
+      score: String(row.SCORE ?? '').trim(),
+      // 實站：及格 PASS="1"、不及格 PASS="0"
+      passed: String(row.PASS) === '1',
+      credits,
+      note: String(row.FOOTNOTES ?? '').trim(),
+    }
+  })
+}
+
+// 成績頁「抵免學分核准結果」：APPROVED 是核准採計的學分數，0 代表未核准
+export function parseTransferRows(value: unknown): GradeRecord[] {
+  if (!Array.isArray(value)) throw new HistoryError('抵免資料格式不符，請重新同步。')
+  return value.map((row) => {
+    const term = `${row?.ACADMICYEAR}-${row?.ACADMICTERM}`
+    const approved = Number(row?.APPROVED)
+    if (!termFromLabel(term) || typeof row.CALL_ID !== 'string' || !row.CALL_ID.trim() || !Number.isFinite(approved)) {
+      throw new HistoryError('抵免資料格式不符，請重新同步。')
+    }
+    return {
+      term, code: row.CALL_ID.trim(), courseName: String(row.CCOURSENAME ?? '').trim(),
+      score: '抵免', passed: approved > 0, credits: approved, note: '抵免',
+    }
+  })
+}
+
+export async function readGrades(page: Page): Promise<GradeRecord[]> {
+  const waitFor = (name: string) => page.waitForResponse((item) => new URL(item.url()).pathname.endsWith(`/api/Course/${name}`), { timeout: 30_000 })
+  const grades = waitFor('GetStudentGrade')
+  const transfers = waitFor('GetStudentUnderStudies')
+  await page.goto('https://catalog.cgu.edu.tw/stugrade', { waitUntil: 'domcontentloaded', timeout: 30_000 })
+  const [gradeResult, transferResult] = await Promise.all([grades, transfers])
+  if (!gradeResult.ok() || !transferResult.ok()) throw new HistoryError('無法讀取成績資料。')
+  return [...parseGradeRows(await gradeResult.json()), ...parseTransferRows(await transferResult.json())]
+}
 
 const termPattern = /^\s*(\d{3})\s*[-–/／]\s*([123])\s*$/
 
 export function termFromLabel(label: string): string | null {
   const match = termPattern.exec(label)
   return match ? `${match[1]}-${match[2]}` : null
+}
+
+export function isTermInRange(term: string, entryYear?: number): boolean {
+  return entryYear === undefined || Number(term.slice(0, 3)) >= entryYear
+}
+
+const departmentAliases: Readonly<Record<string, string>> = {
+  資工系: '資訊工程學系',
+  資管系: '資訊管理學系',
+  電機系: '電機工程學系',
+  電子系: '電子工程學系',
+  機械系: '機械工程學系',
+  化材系: '化工與材料工程學系',
+}
+
+// 校方學籍欄格式：「資工系12級甲班 B1200000 姓名」
+function studentLabel(labels: string[]) {
+  const matches = new Set(labels.map((label) => label.replace(/\s+/g, ' ').trim()).filter((label) =>
+    /^[^\d\s]+\s*\d{2,3}級\S*班\s+[A-Z]\d{7,9}\s+\S/i.test(label)))
+  return matches.size === 1 ? [...matches][0] : null
+}
+
+export function parseStudentName(labels: string[]): string {
+  const label = studentLabel(labels)
+  return label ? /\s[A-Z]\d{7,9}\s+(\S+)/i.exec(label)?.[1] ?? '' : ''
+}
+
+export function parseStudentDetails(labels: string[], options: ProfileOptions): Partial<Pick<StudentProfile, 'entryYear' | 'departmentId'>> {
+  const label = studentLabel(labels)
+  if (!label) return {}
+  const match = /^([^\d\s]+)\s*(\d{2,3})級/.exec(label)
+  if (!match) return {}
+
+  const [, department, cohort] = match
+  const entryYear = cohort.length === 2 ? 100 + Number(cohort) : Number(cohort)
+  const name = departmentAliases[department] ?? department
+  const matchingDepartments = options.departments.filter((item) =>
+    item.name === name || item.name.replace(/學系$/, '系') === name)
+  return {
+    ...(options.years.includes(entryYear) ? { entryYear } : {}),
+    ...(matchingDepartments.length === 1 ? { departmentId: matchingDepartments[0].id } : {}),
+  }
 }
 
 type History = { term: string; rows: string[][] }
@@ -92,17 +184,22 @@ async function selectTerm(page: Page, control: Locator, choice: TermChoice) {
   }
 }
 
-export async function collectHistory(page: Page, onTerm: (term: string, index: number, total: number) => void): Promise<History[]> {
+export async function collectHistory(
+  page: Page, onTerm: (term: string, index: number, total: number) => void, entryYear?: number,
+): Promise<History[]> {
   const control = await termControl(page)
   let previous = await readHistory(page)
   if (!control || !previous) throw new HistoryError('找不到修課清單或開課學期選單。')
-  const choices = [...new Map((await getChoices(page, control)).map((choice) => [choice.term, choice])).values()]
-  if (!choices.some(({ term }) => term === previous?.term)) throw new HistoryError('無法確認完整的開課學期清單。')
+  const allChoices = [...new Map((await getChoices(page, control)).map((choice) => [choice.term, choice])).values()]
+  if (!allChoices.some(({ term }) => term === previous?.term)) throw new HistoryError('無法確認完整的開課學期清單。')
+  const choices = allChoices.filter(({ term }) => isTermInRange(term, entryYear))
+  if (!choices.length) throw new HistoryError('選單中找不到這個入學年度之後的學期。')
 
   const records: History[] = []
   for (const [index, choice] of choices.entries()) {
     onTerm(choice.term, index + 1, choices.length)
-    if (choice.term === previous.term) {
+    // 初始學期若讀到空表，可能是課程 API 還沒回來，改走下面的等待流程確認
+    if (choice.term === previous.term && previous.rows.length) {
       records.push(previous)
       continue
     }

@@ -1,12 +1,14 @@
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { chromium, type BrowserContext } from 'playwright'
-import { collectHistory, HistoryError, readHistory, termFromLabel } from './cgu-history.ts'
-import type { CourseRecord, StudentProfile, SyncState } from '../src/sync-types.ts'
+import { AuditError, currentStudent, privateDir, runAudit } from './audit.ts'
+import { CourseError, sectionById, sectionsByName, termCourses } from './course.ts'
+import { collectHistory, HistoryError, parseStudentDetails, parseStudentName, readGrades, readHistory, termFromLabel } from './cgu-history.ts'
+import type { AuditCourse, CourseRecord, GradeRecord, StudentProfile, SyncState } from '../src/sync-types.ts'
 
 const historyUrl = 'https://catalog.cgu.edu.tw/stucourse'
 
@@ -67,7 +69,7 @@ function readOptions() {
   }
 }
 
-function saveImport(id: string, records: CourseRecord[], profile: StudentProfile | null) {
+function saveImport(id: string, records: CourseRecord[], profile: StudentProfile | null, grades: GradeRecord[] = [], studentName = '') {
   const directory = process.env.CGU_PRIVATE_DIR || join(homedir(), '.cgu-course-selector')
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(join(directory, 'student-records.sqlite'))
@@ -85,6 +87,12 @@ function saveImport(id: string, records: CourseRecord[], profile: StudentProfile
         class_time TEXT NOT NULL DEFAULT '', enrollment_status TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (import_id, row_index)
       );
+      CREATE TABLE IF NOT EXISTS imported_grades (
+        import_id TEXT NOT NULL REFERENCES student_imports(id), row_index INTEGER NOT NULL,
+        term TEXT NOT NULL, code TEXT NOT NULL, course_name TEXT NOT NULL, score TEXT NOT NULL,
+        passed INTEGER NOT NULL, credits REAL NOT NULL, note TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (import_id, row_index)
+      );
     `)
     db.exec('BEGIN IMMEDIATE')
     const columns = db.prepare('PRAGMA table_info(imported_courses)').all()
@@ -93,16 +101,26 @@ function saveImport(id: string, records: CourseRecord[], profile: StudentProfile
         db.exec(`ALTER TABLE imported_courses ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`)
       }
     }
-    db.prepare(`INSERT INTO student_imports VALUES (?, ?, ?, ?, ?)
+    if (!db.prepare('PRAGMA table_info(student_imports)').all().some((column) => column.name === 'student_name')) {
+      db.exec("ALTER TABLE student_imports ADD COLUMN student_name TEXT NOT NULL DEFAULT ''")
+    }
+    db.prepare(`INSERT INTO student_imports (id, imported_at, entry_year, department_id, honors, student_name) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET entry_year=excluded.entry_year,
-        department_id=excluded.department_id, honors=excluded.honors`)
-      .run(id, new Date().toISOString(), profile?.entryYear ?? null, profile?.departmentId ?? null, profile ? Number(profile.honors) : null)
+        department_id=excluded.department_id, honors=excluded.honors,
+        student_name=CASE WHEN excluded.student_name != '' THEN excluded.student_name ELSE student_name END`)
+      .run(id, new Date().toISOString(), profile?.entryYear ?? null, profile?.departmentId ?? null, profile ? Number(profile.honors) : null, studentName)
     const insert = db.prepare(`INSERT INTO imported_courses (
       import_id, row_index, term, course_name, credits, grade, section_id, code, provider, instructor, class_time, enrollment_status
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(import_id, row_index) DO NOTHING`)
     records.forEach((row, index) => insert.run(
       id, index, row.term, row.courseName, row.credits, row.grade, row.sectionId, row.code,
       row.provider, row.instructor, row.time, row.enrollmentStatus,
+    ))
+    const insertGrade = db.prepare(`INSERT INTO imported_grades (
+      import_id, row_index, term, code, course_name, score, passed, credits, note
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(import_id, row_index) DO NOTHING`)
+    grades.forEach((row, index) => insertGrade.run(
+      id, index, row.term, row.code, row.courseName, row.score, Number(row.passed), row.credits, row.note,
     ))
     db.exec('COMMIT')
   } finally {
@@ -115,20 +133,18 @@ function json(response: ServerResponse, value: unknown, status = 200) {
   response.end(JSON.stringify(value))
 }
 
-async function readProfile(request: IncomingMessage): Promise<StudentProfile | null> {
+async function readPayload(request: IncomingMessage): Promise<Record<string, unknown> | null> {
   let body = ''
   for await (const chunk of request) {
     body += chunk
     if (body.length > 2048) return null
   }
   try {
-    const profile = JSON.parse(body) as StudentProfile
-    const options = readOptions()
-    if (options.years.includes(profile.entryYear) && options.departments.some(({ id }) => id === profile.departmentId) && typeof profile.honors === 'boolean') return profile
+    const value: unknown = JSON.parse(body)
+    return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
   } catch {
     return null
   }
-  return null
 }
 
 type ImportSession = {
@@ -136,6 +152,7 @@ type ImportSession = {
   state: SyncState
   browser: BrowserContext | null
   expiresAt: number
+  requestedYear?: number
 }
 
 const idle: SyncState = { status: 'idle', message: '', records: [], profile: null }
@@ -174,10 +191,14 @@ export function createSyncMiddleware() {
           const url = new URL(tab.url())
           if (url.origin !== 'https://catalog.cgu.edu.tw' || url.pathname.replace(/\/$/, '') !== '/stucourse') continue
           if (await readHistory(tab)) {
+            const studentLabels = await tab.locator('.col-lg-6:visible').allTextContents()
+            const suggestedProfile = parseStudentDetails(studentLabels, readOptions())
+            const studentName = parseStudentName(studentLabels)
+            const entryYear = session.requestedYear ?? suggestedProfile.entryYear
             const history = await collectHistory(tab, (term, index, total) => {
               session.state = { ...session.state, message: `正在讀取 ${term} 學期（${index}/${total}）…` }
               console.info(`[iCGU] 正在讀取第 ${index}/${total} 個學期。`)
-            })
+            }, entryYear)
             if (active !== session) return
             const records = history.flatMap(({ term, rows }) => {
               const parsed = parseCourseRows(rows, term)
@@ -187,8 +208,28 @@ export function createSyncMiddleware() {
             const uniqueRecords = [...new Map(records.map((record) => [
               JSON.stringify([record.term, record.sectionId || record.code, record.courseName]), record,
             ])).values()]
-            saveImport(session.id, uniqueRecords, null)
-            session.state = { status: 'complete', message: `已讀取 ${history.length} 個學期，共匯入 ${uniqueRecords.length} 筆修課紀錄。`, records: uniqueRecords, profile: null }
+            session.state = { ...session.state, message: '正在讀取成績…' }
+            let grades: GradeRecord[] = []
+            let gradeMessage: string
+            try {
+              grades = await readGrades(tab)
+              const earned = grades.reduce((sum, grade) => sum + (grade.passed ? grade.credits : 0), 0)
+              gradeMessage = `${grades.length} 筆成績（已通過 ${earned} 學分）`
+            } catch (error) {
+              // 成績讀不到時仍保留修課紀錄，避免整次同步白做
+              gradeMessage = '成績讀取失敗，可稍後重新同步'
+              console.warn(`[iCGU] ${error instanceof Error ? error.message : error}`)
+            }
+            if (active !== session) return
+            saveImport(session.id, uniqueRecords, null, grades, studentName)
+            session.state = {
+              status: 'complete',
+              message: `已讀取 ${history.length} 個學期，共匯入 ${uniqueRecords.length} 筆修課紀錄、${gradeMessage}。`,
+              records: uniqueRecords,
+              profile: null,
+              suggestedProfile: { ...suggestedProfile, entryYear },
+              importedFromYear: entryYear,
+            }
             console.info(`[iCGU] ${session.state.message}`)
             return
           }
@@ -217,10 +258,56 @@ export function createSyncMiddleware() {
     }
     const session = token ? sessions.get(token) : undefined
 
+    if (request.method === 'GET' && request.url === '/api/me') return json(response, currentStudent())
+    if (request.method === 'GET' && request.url === '/api/sections') {
+      try {
+        return json(response, await termCourses())
+      } catch (error) {
+        return json(response, { error: error instanceof CourseError ? error.message : '無法連線到校方課程查詢，請稍後再試。' }, 502)
+      }
+    }
+    if (request.method === 'GET' && request.url?.startsWith('/api/course?')) {
+      const params = new URL(request.url, 'http://local').searchParams
+      try {
+        const section = params.get('section')
+        return json(response, section ? await sectionById(section) : await sectionsByName(params.get('name') ?? ''))
+      } catch (error) {
+        return json(response, { error: error instanceof CourseError ? error.message : '無法連線到校方課程查詢，請稍後再試。' }, 502)
+      }
+    }
+    if (request.method === 'GET' && request.url?.startsWith('/api/audit')) {
+      try {
+        const params = new URL(request.url, 'http://local').searchParams
+        let overrides: Record<string, string> = {}
+        try {
+          const value: unknown = JSON.parse(params.get('domains') ?? '{}')
+          if (value && typeof value === 'object' && !Array.isArray(value)) {
+            overrides = Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+          }
+        } catch { /* 格式錯誤就當作沒有手動指定 */ }
+        // plan：選課模擬的規劃課程 [{ name, code, credits, sectionId }]
+        let planned: AuditCourse[] = []
+        try {
+          const value: unknown = JSON.parse(params.get('plan') ?? '[]')
+          if (Array.isArray(value)) planned = value.slice(0, 40).filter((row) => row && typeof row.name === 'string' && Number.isFinite(Number(row.credits)))
+            .map((row) => ({ term: '規劃中', code: String(row.code ?? ''), name: String(row.name).slice(0, 60), credits: Number(row.credits), status: 'in_progress' as const, sectionId: String(row.sectionId ?? '') }))
+        } catch { /* 格式不對就當沒有規劃 */ }
+        return json(response, runAudit(params.get('current') === '1', overrides, planned))
+      } catch (error) {
+        if (error instanceof AuditError) return json(response, { error: error.message }, 409)
+        throw error
+      }
+    }
     if (request.method === 'GET' && request.url === '/api/auth/options') return json(response, readOptions())
     if (request.method === 'GET' && request.url === '/api/auth/status') return json(response, session?.state ?? idle)
 
     if (request.method === 'POST' && request.url === '/api/auth/start') {
+      const payload = await readPayload(request)
+      if (!payload) return json(response, { error: '無法讀取同步選項。' }, 400)
+      const requestedYear = payload.entryYear
+      if (requestedYear !== undefined && (typeof requestedYear !== 'number' || !readOptions().years.includes(requestedYear))) {
+        return json(response, { error: '請選擇有效的入學年度。' }, 400)
+      }
       if (active) return json(response, { error: '已有同步進行中。' }, 409)
       if (token) sessions.delete(token)
       const key = randomBytes(32).toString('hex')
@@ -229,12 +316,25 @@ export function createSyncMiddleware() {
         state: { ...idle, status: 'waiting_for_login', message: '請在開啟的 Chrome 視窗登入長庚 iCGU。' },
         browser: null,
         expiresAt: Date.now() + 30 * 60 * 1000,
+        requestedYear,
       }
       sessions.set(key, next)
       active = next
       response.setHeader('Set-Cookie', `cgu_import=${key}; HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=1800`)
       void run(next)
       return json(response, next.state, 202)
+    }
+
+    if (request.method === 'POST' && request.url === '/api/auth/logout') {
+      if (active) return json(response, { error: '同步進行中，請先取消同步再登出。' }, 409)
+      sessions.clear()
+      // 換使用者：刪除這台電腦上的修課紀錄與 iCGU 登入狀態，下一位要重新登入
+      for (const file of ['student-records.sqlite', 'student-records.sqlite-wal', 'student-records.sqlite-shm']) {
+        rmSync(join(privateDir(), file), { force: true })
+      }
+      rmSync(process.env.CGU_BROWSER_PROFILE || join(privateDir(), 'browser-profile'), { recursive: true, force: true })
+      response.setHeader('Set-Cookie', 'cgu_import=; HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=0')
+      return json(response, { ok: true })
     }
 
     if (request.method === 'POST' && request.url === '/api/auth/cancel' && session === active && session) {
@@ -244,8 +344,12 @@ export function createSyncMiddleware() {
     }
 
     if (request.method === 'POST' && request.url === '/api/auth/profile' && session?.state.status === 'complete') {
-      const profile = await readProfile(request)
-      if (!profile) return json(response, { error: '請選擇有效的入學年度、系所與榮譽學程狀態。' }, 400)
+      const { entryYear, departmentId, honors } = (await readPayload(request)) ?? {}
+      const options = readOptions()
+      if (typeof entryYear !== 'number' || !options.years.includes(entryYear) ||
+          typeof departmentId !== 'number' || !options.departments.some(({ id }) => id === departmentId) ||
+          typeof honors !== 'boolean') return json(response, { error: '請選擇有效的入學年度、系所與榮譽學程狀態。' }, 400)
+      const profile: StudentProfile = { entryYear, departmentId, honors }
       saveImport(session.id, session.state.records, profile)
       session.state = { ...session.state, profile, message: '已儲存學籍條件。' }
       return json(response, session.state)
@@ -255,7 +359,7 @@ export function createSyncMiddleware() {
   }
 
   return (request: IncomingMessage, response: ServerResponse, next: () => void) => {
-    if (!request.url?.startsWith('/api/auth/')) return next()
+    if (!/^\/api\/(auth\/|audit|me$|sections$|course\?)/.test(request.url ?? '')) return next()
     void handle(request, response).catch(() => {
       if (!response.headersSent) json(response, { error: '無法讀寫資料，請確認 SQLite 檔案與目錄權限。' }, 500)
     })

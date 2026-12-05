@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --experimental-strip-types --test src/lib/*.test.ts server/*.test.ts",
+    "test": "node --experimental-strip-types --test server/*.test.ts src/lib/*.test.ts",
     "catalog:export": "node --experimental-sqlite scripts/export-catalog.mjs cgu_courses.db public/catalog.json",
     "preview": "vite preview --host 127.0.0.1"
   },

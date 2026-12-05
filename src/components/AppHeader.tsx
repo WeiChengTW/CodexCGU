@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { CalendarDays, GraduationCap, LogIn, LogOut, RefreshCw, UserRound } from 'lucide-react'
 
 async function logout() {
-  if (!window.confirm('登出會刪除這台電腦上的修課紀錄、成績與 iCGU 登入狀態，下一位使用者需要重新登入。確定要登出嗎？')) return false
+  if (!window.confirm('登出會清除登入狀態，已儲存的修課與學分資料會留在本機。確定要登出嗎？')) return false
   const response = await fetch('/api/auth/logout', { method: 'POST' })
   if (!response.ok) {
     window.alert((await response.json().catch(() => ({}))).error ?? '登出失敗，請再試一次。')
@@ -12,7 +12,7 @@ async function logout() {
     localStorage.removeItem('cgu-include-current')
     localStorage.removeItem('cgu-domain-overrides')
     localStorage.removeItem('cgu-plan')
-  } catch { /* 存取不到就算了，資料庫已清除 */ }
+  } catch { /* 瀏覽器偏好無法清除時，後端登入仍已撤銷 */ }
   window.location.assign('/')
   return true
 }
@@ -36,7 +36,10 @@ export default function AppHeader({ name }: { name?: string }) {
           <span className="header-user"><UserRound size={16} aria-hidden="true" />{name || '已登入'}</span>
           <a className="header-login" href="/login"><RefreshCw size={15} aria-hidden="true" />重新同步</a>
           <button className="header-login header-logout" type="button" disabled={pending}
-            onClick={() => { setPending(true); void logout().then((done) => { if (!done) setPending(false) }) }}>
+            onClick={() => {
+              setPending(true)
+              void logout().catch(() => window.alert('登出失敗，請再試一次。')).finally(() => setPending(false))
+            }}>
             <LogOut size={15} aria-hidden="true" />登出
           </button>
         </>)}

@@ -42,6 +42,7 @@ browser-profile/
 .DS_Store
 .idea/
 .vscode/
+*.tsbuildinfo
 
 # Course catalog database is an intentional project asset
 *.sqlite

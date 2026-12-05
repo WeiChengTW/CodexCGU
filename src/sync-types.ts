@@ -21,7 +21,7 @@ export type GradeRecord = {
 }
 export type StudentProfile ={ entryYear: number; departmentId: number; honors: boolean }
 export type SyncState = {
-  status: 'idle' | 'waiting_for_login' | 'complete' | 'error'
+  status: 'idle' | 'waiting_for_login' | 'complete' | 'restored' | 'error'
   message: string
   records: CourseRecord[]
   profile: StudentProfile | null

@@ -1,13 +1,12 @@
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { mkdirSync, rmSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { chromium, type BrowserContext } from 'playwright'
-import { AuditError, currentStudent, privateDir, runAudit } from './audit.ts'
+import { AuditError, auditSavedStudent, runAudit } from './audit.ts'
+import { browserProfile, canRestoreStudent, endStudentSession, restoreStudent, resumeStudent, saveStudentImport, studentByNumber, studentByToken } from './student-store.ts'
 import { CourseError, sectionById, sectionsByName, termCourses } from './course.ts'
-import { collectHistory, HistoryError, parseStudentDetails, parseStudentName, readGrades, readHistory, termFromLabel } from './cgu-history.ts'
+import { collectHistory, HistoryError, parseStudentDetails, parseStudentName, parseStudentNumber, readGrades, readHistory, termFromLabel } from './cgu-history.ts'
 import type { AuditCourse, CourseRecord, GradeRecord, StudentProfile, SyncState } from '../src/sync-types.ts'
 
 const historyUrl = 'https://catalog.cgu.edu.tw/stucourse'
@@ -69,65 +68,6 @@ function readOptions() {
   }
 }
 
-function saveImport(id: string, records: CourseRecord[], profile: StudentProfile | null, grades: GradeRecord[] = [], studentName = '') {
-  const directory = process.env.CGU_PRIVATE_DIR || join(homedir(), '.cgu-course-selector')
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const db = new DatabaseSync(join(directory, 'student-records.sqlite'))
-  try {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS student_imports (
-        id TEXT PRIMARY KEY, imported_at TEXT NOT NULL, entry_year INTEGER,
-        department_id INTEGER, honors INTEGER
-      );
-      CREATE TABLE IF NOT EXISTS imported_courses (
-        import_id TEXT NOT NULL REFERENCES student_imports(id), row_index INTEGER NOT NULL,
-        term TEXT NOT NULL, course_name TEXT NOT NULL, credits REAL NOT NULL,
-        grade TEXT NOT NULL, section_id TEXT NOT NULL DEFAULT '', code TEXT NOT NULL DEFAULT '',
-        provider TEXT NOT NULL DEFAULT '', instructor TEXT NOT NULL DEFAULT '',
-        class_time TEXT NOT NULL DEFAULT '', enrollment_status TEXT NOT NULL DEFAULT '',
-        PRIMARY KEY (import_id, row_index)
-      );
-      CREATE TABLE IF NOT EXISTS imported_grades (
-        import_id TEXT NOT NULL REFERENCES student_imports(id), row_index INTEGER NOT NULL,
-        term TEXT NOT NULL, code TEXT NOT NULL, course_name TEXT NOT NULL, score TEXT NOT NULL,
-        passed INTEGER NOT NULL, credits REAL NOT NULL, note TEXT NOT NULL DEFAULT '',
-        PRIMARY KEY (import_id, row_index)
-      );
-    `)
-    db.exec('BEGIN IMMEDIATE')
-    const columns = db.prepare('PRAGMA table_info(imported_courses)').all()
-    for (const name of ['section_id', 'code', 'provider', 'instructor', 'class_time', 'enrollment_status']) {
-      if (!columns.some((column) => column.name === name)) {
-        db.exec(`ALTER TABLE imported_courses ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`)
-      }
-    }
-    if (!db.prepare('PRAGMA table_info(student_imports)').all().some((column) => column.name === 'student_name')) {
-      db.exec("ALTER TABLE student_imports ADD COLUMN student_name TEXT NOT NULL DEFAULT ''")
-    }
-    db.prepare(`INSERT INTO student_imports (id, imported_at, entry_year, department_id, honors, student_name) VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET entry_year=excluded.entry_year,
-        department_id=excluded.department_id, honors=excluded.honors,
-        student_name=CASE WHEN excluded.student_name != '' THEN excluded.student_name ELSE student_name END`)
-      .run(id, new Date().toISOString(), profile?.entryYear ?? null, profile?.departmentId ?? null, profile ? Number(profile.honors) : null, studentName)
-    const insert = db.prepare(`INSERT INTO imported_courses (
-      import_id, row_index, term, course_name, credits, grade, section_id, code, provider, instructor, class_time, enrollment_status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(import_id, row_index) DO NOTHING`)
-    records.forEach((row, index) => insert.run(
-      id, index, row.term, row.courseName, row.credits, row.grade, row.sectionId, row.code,
-      row.provider, row.instructor, row.time, row.enrollmentStatus,
-    ))
-    const insertGrade = db.prepare(`INSERT INTO imported_grades (
-      import_id, row_index, term, code, course_name, score, passed, credits, note
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(import_id, row_index) DO NOTHING`)
-    grades.forEach((row, index) => insertGrade.run(
-      id, index, row.term, row.code, row.courseName, row.score, Number(row.passed), row.credits, row.note,
-    ))
-    db.exec('COMMIT')
-  } finally {
-    db.close()
-  }
-}
-
 function json(response: ServerResponse, value: unknown, status = 200) {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
   response.end(JSON.stringify(value))
@@ -153,7 +93,25 @@ type ImportSession = {
   browser: BrowserContext | null
   expiresAt: number
   requestedYear?: number
+  refresh: boolean
+  studentNumber?: string
+  studentName?: string
+  grades?: GradeRecord[] | null
+  savedUserId?: string
 }
+
+function summarize(student: DatabaseSync, user: Parameters<typeof auditSavedStudent>[1]) {
+  try {
+    const { buckets, graduation } = auditSavedStudent(student, user)
+    return { buckets, graduation }
+  } catch (error) {
+    if (error instanceof AuditError) return null
+    throw error
+  }
+}
+
+const userCookie = (token: string, maxAge = 60 * 60 * 24 * 30) =>
+  `cgu_user=${token}; HttpOnly; SameSite=Strict; Path=/api; Max-Age=${maxAge}`
 
 const idle: SyncState = { status: 'idle', message: '', records: [], profile: null }
 
@@ -170,7 +128,7 @@ export function createSyncMiddleware() {
 
   const run = async (session: ImportSession) => {
     try {
-      const profilePath = process.env.CGU_BROWSER_PROFILE || join(homedir(), '.cgu-course-selector', 'browser-profile')
+      const profilePath = browserProfile()
       mkdirSync(profilePath, { recursive: true, mode: 0o700 })
       const browser = await chromium.launchPersistentContext(profilePath, {
         channel: 'chrome',
@@ -192,9 +150,18 @@ export function createSyncMiddleware() {
           if (url.origin !== 'https://catalog.cgu.edu.tw' || url.pathname.replace(/\/$/, '') !== '/stucourse') continue
           if (await readHistory(tab)) {
             const studentLabels = await tab.locator('.col-lg-6:visible').allTextContents()
+            const studentNumber = parseStudentNumber(studentLabels)
+            if (!studentNumber) throw new HistoryError('無法從 iCGU 確認帳號學號，請確認修課頁已顯示學籍資料，再重新同步。')
+            const saved = studentByNumber(studentNumber)
+            if (saved?.gradesAvailable && !session.refresh) {
+              session.savedUserId = saved.id
+              session.state = { ...idle, status: 'restored', message: '已讀取上次儲存的修課與學分資料。' }
+              return
+            }
+            session.studentNumber = studentNumber
+            session.studentName = parseStudentName(studentLabels)
             const suggestedProfile = parseStudentDetails(studentLabels, readOptions())
-            const studentName = parseStudentName(studentLabels)
-            const entryYear = session.requestedYear ?? suggestedProfile.entryYear
+            const entryYear = session.requestedYear ?? saved?.entryYear ?? suggestedProfile.entryYear
             const history = await collectHistory(tab, (term, index, total) => {
               session.state = { ...session.state, message: `正在讀取 ${term} 學期（${index}/${total}）…` }
               console.info(`[iCGU] 正在讀取第 ${index}/${total} 個學期。`)
@@ -209,7 +176,7 @@ export function createSyncMiddleware() {
               JSON.stringify([record.term, record.sectionId || record.code, record.courseName]), record,
             ])).values()]
             session.state = { ...session.state, message: '正在讀取成績…' }
-            let grades: GradeRecord[] = []
+            let grades: GradeRecord[] | null = null
             let gradeMessage: string
             try {
               grades = await readGrades(tab)
@@ -221,12 +188,15 @@ export function createSyncMiddleware() {
               console.warn(`[iCGU] ${error instanceof Error ? error.message : error}`)
             }
             if (active !== session) return
-            saveImport(session.id, uniqueRecords, null, grades, studentName)
+            if (grades === null && saved?.gradesAvailable) {
+              throw new HistoryError('成績更新失敗，上次儲存的學分與修課紀錄仍可使用。')
+            }
+            session.grades = grades
             session.state = {
               status: 'complete',
               message: `已讀取 ${history.length} 個學期，共匯入 ${uniqueRecords.length} 筆修課紀錄、${gradeMessage}。`,
               records: uniqueRecords,
-              profile: null,
+              profile: saved ? { entryYear: saved.entryYear, departmentId: saved.departmentId, honors: saved.honors } : null,
               suggestedProfile: { ...suggestedProfile, entryYear },
               importedFromYear: entryYear,
             }
@@ -258,7 +228,24 @@ export function createSyncMiddleware() {
     }
     const session = token ? sessions.get(token) : undefined
 
-    if (request.method === 'GET' && request.url === '/api/me') return json(response, currentStudent())
+    const userToken = /(?:^|;\s*)cgu_user=([a-f0-9]{64})(?:;|$)/.exec(request.headers.cookie ?? '')?.[1]
+    const user = userToken ? studentByToken(userToken) : null
+
+    if (request.method === 'GET' && request.url === '/api/me') {
+      return json(response, user ? {
+        name: user.name, loggedIn: true, syncedAt: user.syncedAt,
+        profile: { entryYear: user.entryYear, departmentId: user.departmentId, honors: user.honors },
+      } : { name: '', loggedIn: false, canRestore: canRestoreStudent() })
+    }
+    if (request.method === 'POST' && request.url === '/api/auth/restore') {
+      if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress ?? '')) {
+        return json(response, { error: '請從本機恢復既有資料。' }, 403)
+      }
+      const key = randomBytes(32).toString('hex')
+      if (!restoreStudent(key, summarize)) return json(response, { error: '找不到可移轉的本機紀錄，請先登入 iCGU。' }, 404)
+      response.setHeader('Set-Cookie', userCookie(key))
+      return json(response, { ok: true })
+    }
     if (request.method === 'GET' && request.url === '/api/sections') {
       try {
         return json(response, await termCourses())
@@ -276,6 +263,7 @@ export function createSyncMiddleware() {
       }
     }
     if (request.method === 'GET' && request.url?.startsWith('/api/audit')) {
+      if (!user) return json(response, { error: '請先登入以查看學分資料。' }, 401)
       try {
         const params = new URL(request.url, 'http://local').searchParams
         let overrides: Record<string, string> = {}
@@ -292,14 +280,23 @@ export function createSyncMiddleware() {
           if (Array.isArray(value)) planned = value.slice(0, 40).filter((row) => row && typeof row.name === 'string' && Number.isFinite(Number(row.credits)))
             .map((row) => ({ term: '規劃中', code: String(row.code ?? ''), name: String(row.name).slice(0, 60), credits: Number(row.credits), status: 'in_progress' as const, sectionId: String(row.sectionId ?? '') }))
         } catch { /* 格式不對就當沒有規劃 */ }
-        return json(response, runAudit(params.get('current') === '1', overrides, planned))
+        return json(response, runAudit(user, params.get('current') === '1', overrides, planned))
       } catch (error) {
         if (error instanceof AuditError) return json(response, { error: error.message }, 409)
         throw error
       }
     }
     if (request.method === 'GET' && request.url === '/api/auth/options') return json(response, readOptions())
-    if (request.method === 'GET' && request.url === '/api/auth/status') return json(response, session?.state ?? idle)
+    if (request.method === 'GET' && request.url === '/api/auth/status') {
+      if (session?.savedUserId && token) {
+        const key = randomBytes(32).toString('hex')
+        if (!resumeStudent(session.savedUserId, key)) return json(response, { error: '找不到上次儲存的資料。' }, 409)
+        if (userToken) endStudentSession(userToken)
+        response.setHeader('Set-Cookie', userCookie(key))
+        sessions.delete(token)
+      }
+      return json(response, session?.state ?? idle)
+    }
 
     if (request.method === 'POST' && request.url === '/api/auth/start') {
       const payload = await readPayload(request)
@@ -317,6 +314,7 @@ export function createSyncMiddleware() {
         browser: null,
         expiresAt: Date.now() + 30 * 60 * 1000,
         requestedYear,
+        refresh: payload.refresh === true,
       }
       sessions.set(key, next)
       active = next
@@ -327,13 +325,13 @@ export function createSyncMiddleware() {
 
     if (request.method === 'POST' && request.url === '/api/auth/logout') {
       if (active) return json(response, { error: '同步進行中，請先取消同步再登出。' }, 409)
+      if (!userToken || !user) return json(response, { error: '登入已失效。請重新登入。' }, 401)
+      endStudentSession(userToken)
       sessions.clear()
-      // 換使用者：刪除這台電腦上的修課紀錄與 iCGU 登入狀態，下一位要重新登入
-      for (const file of ['student-records.sqlite', 'student-records.sqlite-wal', 'student-records.sqlite-shm']) {
-        rmSync(join(privateDir(), file), { force: true })
-      }
-      rmSync(process.env.CGU_BROWSER_PROFILE || join(privateDir(), 'browser-profile'), { recursive: true, force: true })
-      response.setHeader('Set-Cookie', 'cgu_import=; HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=0')
+      rmSync(browserProfile(), { recursive: true, force: true })
+      response.setHeader('Set-Cookie', [
+        userCookie('', 0), 'cgu_import=; HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=0',
+      ])
       return json(response, { ok: true })
     }
 
@@ -345,14 +343,23 @@ export function createSyncMiddleware() {
 
     if (request.method === 'POST' && request.url === '/api/auth/profile' && session?.state.status === 'complete') {
       const { entryYear, departmentId, honors } = (await readPayload(request)) ?? {}
+      if (!token || sessions.get(token) !== session || session.expiresAt <= Date.now() ||
+          !session.studentNumber || session.grades === undefined) return json(response, { error: '同步已失效，請重新開始。' }, 409)
       const options = readOptions()
       if (typeof entryYear !== 'number' || !options.years.includes(entryYear) ||
           typeof departmentId !== 'number' || !options.departments.some(({ id }) => id === departmentId) ||
           typeof honors !== 'boolean') return json(response, { error: '請選擇有效的入學年度、系所與榮譽學程狀態。' }, 400)
       const profile: StudentProfile = { entryYear, departmentId, honors }
-      saveImport(session.id, session.state.records, profile)
-      session.state = { ...session.state, profile, message: '已儲存學籍條件。' }
-      return json(response, session.state)
+      const key = randomBytes(32).toString('hex')
+      const saved = saveStudentImport({
+        id: session.id, number: session.studentNumber, name: session.studentName ?? '',
+        records: session.state.records, grades: session.grades,
+      }, profile, key, summarize)
+      if (!saved) return json(response, { error: '成績更新失敗，上次儲存的資料仍可使用。' }, 409)
+      if (userToken) endStudentSession(userToken)
+      sessions.delete(token)
+      response.setHeader('Set-Cookie', userCookie(key))
+      return json(response, { ...session.state, profile, message: '已儲存學籍及修課資料。' })
     }
 
     return json(response, { error: '找不到同步操作。' }, 404)

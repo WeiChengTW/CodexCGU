@@ -1,6 +1,5 @@
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { openStudentDb, type SavedStudent } from './student-store.ts'
 import type { AuditBucketItem, AuditBucketKey, AuditCourse, AuditResult, StudentProfile } from '../src/sync-types.ts'
 
 export class AuditError extends Error {}
@@ -419,79 +418,54 @@ export function loadRules(db: DatabaseSync, profile: StudentProfile): Rules {
   }
 }
 
-export const privateDir = () => process.env.CGU_PRIVATE_DIR || join(homedir(), '.cgu-course-selector')
-
-function openStudentDb() {
-  try {
-    return new DatabaseSync(join(privateDir(), 'student-records.sqlite'), { readOnly: true })
-  } catch {
-    return null
-  }
-}
-
-// 本機版「已登入」＝已同步並儲存學籍條件
-export function currentStudent(): { name: string; loggedIn: boolean } {
+export function runAudit(user: SavedStudent, includeCurrent: boolean, overrides: Record<string, string> = {}, planned: AuditCourse[] = []): AuditResult {
   const student = openStudentDb()
-  if (!student) return { name: '', loggedIn: false }
   try {
-    const row = student.prepare(`SELECT
-      (SELECT student_name FROM student_imports WHERE student_name != '' ORDER BY imported_at DESC LIMIT 1) name,
-      EXISTS (SELECT 1 FROM student_imports WHERE department_id IS NOT NULL) logged_in`).get()
-    return { name: String(row?.name ?? ''), loggedIn: Boolean(row?.logged_in) }
-  } catch {
-    // 舊版資料庫沒有 student_name 欄位，重新同步一次就會補上
-    const loggedIn = Boolean(student.prepare('SELECT 1 FROM student_imports WHERE department_id IS NOT NULL LIMIT 1').get())
-    return { name: '', loggedIn }
+    return auditSavedStudent(student, user, includeCurrent, overrides, planned)
   } finally {
     student.close()
   }
 }
 
-export function runAudit(includeCurrent: boolean, overrides: Record<string, string> = {}, planned: AuditCourse[] = []): AuditResult {
-  const student = openStudentDb()
-  if (!student) throw new AuditError('還沒有修課紀錄，請先登入同步 iCGU。')
+export function auditSavedStudent(
+  student: DatabaseSync, user: SavedStudent, includeCurrent = false,
+  overrides: Record<string, string> = {}, planned: AuditCourse[] = [],
+): AuditResult {
+  if (!user.gradesAvailable) throw new AuditError('還沒有成績資料，請在重新同步頁更新校方紀錄。')
+  const { entryYear, departmentId, honors, importId } = user
+  const profile: StudentProfile = { entryYear, departmentId, honors }
+  // 未核准的抵免不是「未通過」，直接略過；開課序號從修課清單對回來，給課程詳細資料用
+  const grades = student.prepare(`SELECT g.term, g.code, g.course_name, g.credits, g.passed, g.note,
+    (SELECT section_id FROM imported_courses c WHERE c.import_id=g.import_id AND c.term=g.term AND c.code=g.code LIMIT 1) section_id
+    FROM imported_grades g WHERE g.import_id=? AND NOT (g.note='抵免' AND g.passed=0)`).all(importId)
+  const latestGraded = grades.map((row) => String(row.term)).sort().at(-1) ?? ''
+  // 成績還沒出來、且晚於最後一個有成績學期的課，視為當期修課中
+  const current = student.prepare('SELECT term, code, course_name, credits, section_id FROM imported_courses WHERE import_id=? AND term > ?').all(importId, latestGraded)
+
+  const courses: AuditCourse[] = [
+    ...grades.map((row) => ({
+      term: String(row.term), code: String(row.code), name: String(row.course_name), credits: Number(row.credits),
+      status: row.passed ? 'passed' as const : 'failed' as const, transfer: row.note === '抵免', sectionId: String(row.section_id ?? ''),
+    })),
+    ...current.map((row) => ({ term: String(row.term), code: String(row.code), name: String(row.course_name), credits: Number(row.credits), status: 'in_progress' as const, sectionId: String(row.section_id ?? '') })),
+  ]
+
+  // 選課模擬：規劃中的課當成修課中一起算；已通過或修課中的同名課不重複算
+  const settled = new Set(courses.filter((course) => course.status !== 'failed').map((course) => normalizeName(course.name)))
+  courses.push(...planned.filter((course) => !settled.has(normalizeName(course.name))))
+
+  const db = new DatabaseSync('cgu_courses.db', { readOnly: true })
   try {
-    const profileRow = student.prepare('SELECT entry_year, department_id, honors FROM student_imports WHERE department_id IS NOT NULL ORDER BY imported_at DESC LIMIT 1').get()
-    if (!profileRow) throw new AuditError('請先在登入頁確認並儲存入學年度與系所。')
-    const profile: StudentProfile = { entryYear: Number(profileRow.entry_year), departmentId: Number(profileRow.department_id), honors: Boolean(profileRow.honors) }
-
-    const importId = student.prepare('SELECT import_id FROM imported_grades ORDER BY rowid DESC LIMIT 1').get()?.import_id
-    if (!importId) throw new AuditError('還沒有成績資料，請先到登入頁重新同步 iCGU。')
-    // 未核准的抵免不是「未通過」，直接略過；開課序號從修課清單對回來，給課程詳細資料用
-    const grades = student.prepare(`SELECT g.term, g.code, g.course_name, g.credits, g.passed, g.note,
-      (SELECT section_id FROM imported_courses c WHERE c.import_id=g.import_id AND c.term=g.term AND c.code=g.code LIMIT 1) section_id
-      FROM imported_grades g WHERE g.import_id=? AND NOT (g.note='抵免' AND g.passed=0)`).all(importId)
-    const latestGraded = grades.map((row) => String(row.term)).sort().at(-1) ?? ''
-    // 成績還沒出來、且晚於最後一個有成績學期的課，視為當期修課中
-    const current = student.prepare('SELECT term, code, course_name, credits, section_id FROM imported_courses WHERE import_id=? AND term > ?').all(importId, latestGraded)
-
-    const courses: AuditCourse[] = [
-      ...grades.map((row) => ({
-        term: String(row.term), code: String(row.code), name: String(row.course_name), credits: Number(row.credits),
-        status: row.passed ? 'passed' as const : 'failed' as const, transfer: row.note === '抵免', sectionId: String(row.section_id ?? ''),
-      })),
-      ...current.map((row) => ({ term: String(row.term), code: String(row.code), name: String(row.course_name), credits: Number(row.credits), status: 'in_progress' as const, sectionId: String(row.section_id ?? '') })),
-    ]
-
-    // 選課模擬：規劃中的課當成修課中一起算；已通過或修課中的同名課不重複算
-    const settled = new Set(courses.filter((course) => course.status !== 'failed').map((course) => normalizeName(course.name)))
-    courses.push(...planned.filter((course) => !settled.has(normalizeName(course.name))))
-
-    const db = new DatabaseSync('cgu_courses.db', { readOnly: true })
-    try {
-      const rules = loadRules(db, profile)
-      return {
-        // 開課單位簡稱（如「化材系」）：取自己修課紀錄裡最常見的開課單位，給選課頁比對本系開的課
-        profile: { ...profile, departmentName: rules.departmentName, departmentShort: String(student.prepare(
-          "SELECT provider FROM imported_courses WHERE import_id=? AND provider != '' GROUP BY provider ORDER BY count(*) DESC LIMIT 1").get(importId)?.provider ?? '') },
-        currentTerm: current.length ? String(current[0].term) : null,
-        failed: courses.filter((course) => course.status === 'failed'),
-        ...buildAudit(rules, courses, includeCurrent, overrides),
-      }
-    } finally {
-      db.close()
+    const rules = loadRules(db, profile)
+    return {
+      // 開課單位簡稱（如「化材系」）：取自己修課紀錄裡最常見的開課單位，給選課頁比對本系開的課
+      profile: { ...profile, departmentName: rules.departmentName, departmentShort: String(student.prepare(
+        "SELECT provider FROM imported_courses WHERE import_id=? AND provider != '' GROUP BY provider ORDER BY count(*) DESC LIMIT 1").get(importId)?.provider ?? '') },
+      currentTerm: current.length ? String(current[0].term) : null,
+      failed: courses.filter((course) => course.status === 'failed'),
+      ...buildAudit(rules, courses, includeCurrent, overrides),
     }
   } finally {
-    student.close()
+    db.close()
   }
 }

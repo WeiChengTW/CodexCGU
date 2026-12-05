@@ -14,7 +14,7 @@ async function request<T>(action: string, body?: Record<string, unknown>): Promi
   return data as T
 }
 
-export default function Login() {
+export default function Login({ signedIn = false, canRestore = false }: { signedIn?: boolean; canRestore?: boolean }) {
   const [sync, setSync] = useState<SyncState | null>(null)
   const [options, setOptions] = useState<ProfileOptions | null>(null)
   const [pending, setPending] = useState(false)
@@ -37,6 +37,7 @@ export default function Login() {
       try {
         const state = await request<SyncState>('status')
         if (!current) return
+        if (state.status === 'restored') return window.location.assign('/')
         setSync(state)
         if (state.status === 'waiting_for_login') timer = window.setTimeout(load, 1000)
       } catch {
@@ -53,7 +54,7 @@ export default function Login() {
     try {
       const state = await request<SyncState>(action, body)
       // 學籍條件存好就算登入完成，回首頁
-      if (action === 'profile') return window.location.assign('/')
+      if (action === 'profile' || action === 'restore') return window.location.assign('/')
       setSync(state)
     } catch (cause) {
       setError(cause instanceof Error && cause.name !== 'SyntaxError' ? cause.message : '同步服務無法使用。請用 npm run dev 開啟本機網站。')
@@ -81,9 +82,17 @@ export default function Login() {
           <h1 id="login-title">登入並同步修課紀錄</h1>
           <p>開始同步後，請在開啟的 Chrome 視窗登入校方 iCGU，並停留在修課紀錄頁。匯入的紀錄會儲存在本機。</p>
           {sync?.status !== 'waiting_for_login' && sync?.status !== 'complete' && (
-            <button className="login-primary" type="button" disabled={pending || !sync} onClick={() => void submit('start')}>
-              <LogIn size={17} aria-hidden="true" />{pending ? '處理中…' : '開始 iCGU 登入同步'}
-            </button>
+            <>
+              {canRestore && sync?.status === 'idle' && (
+                <button className="login-primary" type="button" disabled={pending} onClick={() => void submit('restore')}>
+                  使用上次儲存的資料
+                </button>
+              )}
+              <button className={canRestore ? 'filter-toggle' : 'login-primary'} type="button" disabled={pending || !sync}
+                onClick={() => void submit('start', { refresh: signedIn })}>
+                <LogIn size={17} aria-hidden="true" />{pending ? '處理中…' : signedIn ? '重新同步 iCGU' : '使用 iCGU 登入'}
+              </button>
+            </>
           )}
           {sync?.status === 'waiting_for_login' && (
             <button type="button" className="filter-toggle" disabled={pending} onClick={() => void submit('cancel')}>取消同步</button>

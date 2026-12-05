@@ -7,7 +7,7 @@
 - 實站同步三次皆穩定：10 個學期、**62 筆修課紀錄、56 筆成績**。修正了當期學期（初始畫面）在課程 API 回來前被當成空學期的問題。
 - 成績來自 iCGU 成績頁 `/stugrade` 背後的 `IsService/api/Course/GetStudentGrade`，一次回傳全部學期，含 `SCORE`、`PASS`、`CREDIT`。`CALL_ID` 即科目代號。實站只看過 `PASS="1"`，不及格的值未確認。
 - 學生姓名從校方學籍欄「資工系12級甲班 學號 姓名」解析，存在 `student_imports.student_name`。
-- `npm test`（14 項）與 `npm run build` 通過，已用 Chrome 驗證桌面與手機版畢業學分頁（無主控台錯誤、無水平捲動）。
+- `npm test`（29 項）與 `npm run build` 通過。已用合成資料驗證服務重啟、兩個帳號隔離、同步失敗保留舊資料與登出後保留紀錄。先前已用 Chrome 驗證桌面與手機版畢業學分頁。
 
 ## 目前功能
 
@@ -27,7 +27,7 @@
 - 各類學分可展開看計算明細（每門課採計幾學分、榮譽抵免、他系選修、歸入哪個領域、由哪類超出移入、超修不計）；系必修展開會列出尚未修的必修。他系選修是「上限」，只在規則庫有 `external_elective_max` 時顯示。
 - 抵免學分：同步時一併讀成績頁的 `GetStudentUnderStudies`（`APPROVED` 為核准學分，0 代表未核准、略過），存進 `imported_grades`（`note='抵免'`），明細標示「抵免」。
 - 課程詳細資料彈窗（[CourseDialog.tsx](src/components/CourseDialog.tsx)）：本機伺服器代查 iCGU 公開 API `GetCourseSections`（不需登入，見 [server/course.ts](server/course.ts)）。修過的課用開課序號查；建議課程用課名查最新開放學期，沒開再查前一個正規學期並註明；名稱不完全相同時（「普通物理(2)」vs「普通物理學(2)」）以去掉編號的課名查、標示「名稱相近」。
-- 登出：刪除本機修課紀錄資料庫、iCGU 登入狀態（Chrome profile）與瀏覽器偏好，下一位使用者需重新登入。
+- 登出會撤銷本機登入並清除 iCGU 登入狀態與瀏覽器偏好，已儲存的學資留在本機資料庫。
 - 沒有括號編號的必修（如「體育」）用課名開頭比對修課紀錄（「體育大一(1)」）。
 
 ## 目前結論
@@ -114,7 +114,9 @@ codex mcp list
 - 其他系所的領域規則也只在 `source_documents.extracted_text` 裡，還沒結構化；沒有規則的系所不做領域檢查、他系選修暫不設上限。
 - 114/115 資工「人工智慧學系大三以上課程最多 12 學分可認列人工智慧領域」尚未實作。
 - 科目表課名與實際開課名稱不一致（例：化材必修「普通物理(1)」實際為「普通物理學(1)」）時，計算會把它當成他系選修、必修顯示未修。需要「課程對應／抵免」資料才能正確處理。
-- 本機同步資料存於 `~/.cgu-course-selector/student-records.sqlite`（`student_imports`、`imported_courses`、`imported_grades`），可用 `CGU_PRIVATE_DIR` 指定。
+- 本機同步資料存於 `~/.cgu-course-selector/student-records.sqlite`，可用 `CGU_PRIVATE_DIR` 指定。`user` 保存學號、姓名、學籍、榮譽學程、最後同步時間與學分摘要，修課和成績用同一匯入識別關聯。學分頁可從儲存資料依最新規則重算。
+- 同一瀏覽器可在服務重啟後使用原本的登入狀態。登出撤銷登入並清除專用 Chrome 設定檔，資料庫保留。再次以同一校方帳號登入可讀取舊紀錄；「重新同步」才更新已存批次。只有一份已確認的舊版匯入時，可用登入頁的「使用上次儲存的資料」完成一次性本機移轉。
+- 對外測試仍需選定雲端主機及資料庫。現行後端只對本機提供服務，校務同步依賴同一個專用 Chrome 設定檔。公開環境須以每位測試者各自驗證的校方身分綁定匯入與查詢，並確保測試帳號間資料隔離。現有 MySQL 匯出腳本處理公用規則庫。
 - 當期開課：iCGU `/course` 背後是 `IsService/api/Course/GetCourseSections`（可依 termid、departmentid、sectionid、call_id 等查詢），回傳時段、人數、教室、教學大綱欄位。課程詳細資料是頁面內彈窗、沒有獨立網址；網址參數只支援 `?d=`（base64 單位代碼）與 `?t=`（base64 教師名）。尚未串接。
 
 ## 下一步

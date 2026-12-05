@@ -81,7 +81,11 @@ function studentLabel(labels: string[]) {
 
 export function parseStudentName(labels: string[]): string {
   const label = studentLabel(labels)
-  return label ? /\s[A-Z]\d{7,9}\s+(\S+)/i.exec(label)?.[1] ?? '' : ''
+  return label ? /\s[A-Z]\d{7,9}\s+(.+)$/i.exec(label)?.[1] ?? '' : ''
+}
+
+export function parseStudentNumber(labels: string[]): string {
+  return studentLabel(labels)?.match(/\s([A-Z]\d{7,9})\s/i)?.[1].toUpperCase() ?? ''
 }
 
 export function parseStudentDetails(labels: string[], options: ProfileOptions): Partial<Pick<StudentProfile, 'entryYear' | 'departmentId'>> {

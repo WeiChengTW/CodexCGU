@@ -73,11 +73,11 @@
     if (!grades?.rows.length) return null;
     const transfers = parseTable(doc.querySelector("main #tab1 table.mt2, main #tab1 table"), true);
     const credited = grades.rows.filter((row) => row.passed === true && row.credits > 0);
-    const known = new Map(credited.map((row) => [row.code, row.credits]));
+    const known = new Set(credited.map((row) => `${row.code}:${row.credits}`));
     const reportedCredits = Number(credited.reduce((sum, row) => sum + row.credits, 0).toFixed(6));
     const rows = [
       ...grades.rows,
-      ...(transfers?.rows || []).filter((row) => !(known.has(row.code) && known.get(row.code) === row.credits)),
+      ...(transfers?.rows || []).filter((row) => !known.has(`${row.code}:${row.credits}`)),
     ];
     return {
       rows, complete: grades.skipped === 0 && transfers != null && transfers.skipped === 0,

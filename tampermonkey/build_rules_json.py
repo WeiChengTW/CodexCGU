@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Build the browser overlay's rules from CGU SQLite or a phpMyAdmin JSON export."""
+"""Build the browser overlay's rules from the local CGU SQLite database."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import math
 import re
 import sqlite3
 from contextlib import closing
@@ -14,13 +13,10 @@ from tempfile import NamedTemporaryFile
 
 
 DIRECTORY = Path(__file__).resolve().parent
-DEFAULT_DB = DIRECTORY.parent / "cgu_courses.db"
+REPOSITORY = DIRECTORY.parent
+PREFERRED_DB = REPOSITORY / "cgu_courses_mysql" / "cgu_courses.db"
+DEFAULT_DB = PREFERRED_DB if PREFERRED_DB.is_file() else REPOSITORY / "cgu_courses.db"
 DEFAULT_OUTPUT = DIRECTORY / "data" / "rules.json"
-SCHEMA = DIRECTORY.parent / "database" / "schema.sql"
-RULE_TABLES = (
-    "departments", "source_documents", "curricula", "courses", "course_offerings",
-    "program_requirements", "general_requirements", "honors_programs", "honors_requirements",
-)
 
 GENERAL_LABELS = {
     "whole_person": "全人領域",
@@ -597,99 +593,21 @@ def build_study_programs(con: sqlite3.Connection) -> list[dict]:
     return sorted(groups.values(), key=lambda item: (item["departmentId"], item["entryYear"], item["programName"]))
 
 
-def load_phpmyadmin_json(con: sqlite3.Connection, path: Path) -> None:
-    """Load public curriculum tables from a phpMyAdmin JSON export in memory."""
-    with path.open(encoding="utf-8-sig") as file:
-        snapshot = json.load(file)
-    if not isinstance(snapshot, list) or not all(isinstance(item, dict) for item in snapshot):
-        raise ValueError("phpMyAdmin JSON 必須是由資料庫、資料表等紀錄組成的陣列")
-    databases = [item.get("name") for item in snapshot if item.get("type") == "database"]
-    if len(databases) != 1 or not isinstance(databases[0], str) or not databases[0].strip():
-        raise ValueError("請匯出一個 phpMyAdmin 資料庫的課程資料")
-
-    tables = {}
-    for item in snapshot:
-        table = item.get("name")
-        if item.get("type") != "table" or table not in RULE_TABLES:
-            continue
-        if table in tables or item.get("database") != databases[0] or not isinstance(item.get("data"), list):
-            raise ValueError(f"phpMyAdmin JSON 的 {table} 資料表重複、缺少資料或不屬於選定資料庫")
-        tables[table] = item["data"]
-    missing = [table for table in RULE_TABLES if table not in tables]
-    if missing:
-        raise ValueError(f"phpMyAdmin JSON 缺少課程規則資料表：{', '.join(missing)}")
-    for table in ("departments", "source_documents", "curricula", "courses", "course_offerings", "general_requirements"):
-        if not tables[table]:
-            raise ValueError(f"phpMyAdmin JSON 的 {table} 資料表沒有課程規則資料")
-
-    con.executescript(SCHEMA.read_text(encoding="utf-8"))
-    con.execute("BEGIN")
-    con.execute("PRAGMA defer_foreign_keys = ON")
-    for table in RULE_TABLES:
-        columns = list(con.execute("SELECT name, type, pk FROM pragma_table_info(?) ORDER BY cid", (table,)))
-        fields = ", ".join(f'"{column["name"]}"' for column in columns)
-        placeholders = ", ".join("?" for _ in columns)
-        con.executemany(
-            f'INSERT INTO "{table}" ({fields}) VALUES ({placeholders})',
-            (phpmyadmin_row(table, index, row, columns) for index, row in enumerate(tables[table], 1)),
-        )
-    orphan = con.execute("PRAGMA foreign_key_check").fetchone()
-    if orphan:
-        raise ValueError(f'phpMyAdmin JSON 有無法對應的外鍵：{orphan["table"]} ID {orphan["rowid"]}')
-    for table in ("program_requirements", "course_offerings"):
-        misplaced = con.execute(f"""
-            SELECT r.id FROM {table} AS r
-            JOIN curricula AS c ON c.id = r.curriculum_id
-            WHERE r.department_id IS NOT c.department_id
-               OR r.applicable_entry_year IS NOT c.applicable_entry_year
-            LIMIT 1
-        """).fetchone()
-        if misplaced:
-            raise ValueError(f'phpMyAdmin JSON 的系所或入學年度和課程規劃不一致：{table} ID {misplaced["id"]}')
-    con.commit()
-
-
-def phpmyadmin_row(table: str, index: int, row: dict, columns: list[sqlite3.Row]) -> list:
-    if not isinstance(row, dict):
-        raise ValueError(f"phpMyAdmin JSON 的 {table} 第 {index} 筆資料須為物件")
-    values = []
-    for column in columns:
-        name = column["name"]
-        if name not in row:
-            raise ValueError(f"phpMyAdmin JSON 的 {table} 第 {index} 筆資料缺少欄位 {name}")
-        value = row[name]
-        if value is None and not column["pk"]:
-            values.append(None)
-            continue
-        try:
-            if column["type"] == "INTEGER" and type(value) in (str, int) and re.fullmatch(r"[+-]?[0-9]+", str(value)):
-                values.append(int(value))
-            elif column["type"] == "REAL" and type(value) in (str, int, float) and math.isfinite(number := float(value)):
-                values.append(number)
-            elif column["type"] == "TEXT" and isinstance(value, str):
-                values.append(value)
-            else:
-                raise ValueError
-        except (ValueError, OverflowError) as error:
-            raise ValueError(f"phpMyAdmin JSON 的 {table} 第 {index} 筆資料欄位 {name} 格式無效") from error
-    return values
-
-
-def export(db_path: Path, output_path: Path, *, mysql_json: bool = False) -> None:
+def export(db_path: Path, output_path: Path) -> None:
     db_path = db_path.resolve(strict=True)
     output_path = output_path.resolve()
     if db_path == output_path:
         raise ValueError("規則輸出路徑必須與來源資料路徑不同")
-    database = ":memory:" if mysql_json else f"{db_path.as_uri()}?mode=ro"
-    with closing(sqlite3.connect(database, uri=True)) as con:
+    source = {"kind": "local_sqlite"}
+    if db_path.is_relative_to(REPOSITORY):
+        source["path"] = db_path.relative_to(REPOSITORY).as_posix()
+    with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as con:
         con.row_factory = sqlite3.Row
-        if mysql_json:
-            load_phpmyadmin_json(con, db_path)
         con.execute("PRAGMA query_only = ON")
         con.execute("BEGIN")
         payload = {
             "version": 1,
-            "source": {"kind": "phpmyadmin_json" if mysql_json else "local_sqlite"},
+            "source": source,
             "departments": [dict(row) for row in con.execute("SELECT id, name, college FROM departments ORDER BY id")],
             "programs": build_programs(con),
             "general": build_general(con),
@@ -728,12 +646,10 @@ def export(db_path: Path, output_path: Path, *, mysql_json: bool = False) -> Non
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    inputs = parser.add_mutually_exclusive_group()
-    inputs.add_argument("--db", type=Path, default=DEFAULT_DB, help="SQLite database path")
-    inputs.add_argument("--mysql-json", type=Path, help="Local phpMyAdmin JSON export of the public curriculum tables")
+    parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="SQLite database path")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="JSON output path")
     arguments = parser.parse_args()
     try:
-        export(arguments.mysql_json or arguments.db, arguments.output, mysql_json=arguments.mysql_json is not None)
+        export(arguments.db, arguments.output)
     except (OSError, ValueError, OverflowError, sqlite3.Error) as error:
         parser.exit(2, f"{error}\n")

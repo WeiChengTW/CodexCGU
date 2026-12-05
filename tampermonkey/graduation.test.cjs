@@ -299,3 +299,107 @@ test('selects one closest elective per category and favors filling the gap on eq
   assert.deepEqual(setElective(19).recommendations.filter((item) => item.category === 'elective').map((item) => item.code), ['E1']);
   assert.equal(setElective(21).recommendations.some((item) => item.category === 'elective'), false);
 });
+
+test('proves a credit threshold from known lower bounds without turning other unknowns into gaps', () => {
+  const changed = {
+    ...profile,
+    completed: { required: null, elective: null, multi_humanities_arts: null, multi_social_sciences: null, cross_domain: null },
+    completedLowerBounds: { required: 84, elective: 9, multi_humanities_arts: 4, multi_social_sciences: 3, cross_domain: 2 },
+  };
+  const result = evaluate(rules, changed, [], '115-1');
+  const required = result.numeric.find((row) => row.key === 'required');
+  assert.equal(required.earned, null);
+  assert.equal(required.completedLowerBound, 84);
+  assert.equal(required.status, 'met');
+  assert.equal(required.missing, 0);
+  const elective = result.numeric.find((row) => row.key === 'elective');
+  assert.equal(elective.status, 'unknown');
+  assert.equal(elective.missing, null);
+  assert.equal(result.recommendations.some((item) => item.category === 'elective'), false);
+  assert.equal(result.numeric.find((row) => row.key === 'multi').status, 'met');
+  assert.equal(result.numeric.find((row) => row.key === 'multi_minimum').status, 'met');
+  assert.equal(result.generalDomains.find((row) => row.key === 'cross_domain').completedLowerBound, 2);
+  assert.equal(result.generalDomains.find((row) => row.key === 'cross_domain').target, null);
+});
+
+const majorRule = {
+  key: 'major_field_distribution',
+  description: '須在「資訊系統設計」、「資訊應用技術」、「計算機網路技術」、「人工智慧」四領域中選二，每個選定領域至少修滿 12 學分。跨領域課程只擇一領域認列。',
+  source: 'major.pdf',
+};
+
+const majorProfile = { departmentId: 4, entryYear: 115, programName: '大學部' };
+const majorRecord = (name, category, credits = 3, programName = majorProfile.programName) => ({
+  name, category, credits, departmentId: 4, entryYear: 115, programName, providerType: 'department',
+  providerName: '資訊工程學系', requirement: 'elective',
+});
+const majorRows = (courses) => courses.map((course) => ({
+  name: course.name, credits: course.credits, departmentName: '資工系', term: '115-1', passed: true,
+}));
+const majorRules = {
+  ...rules,
+  departments: [{ id: 4, name: '資訊工程學系' }],
+  programs: [{
+    ...rules.programs[0], departmentId: 4, rules: [majorRule,
+      { key: 'department_elective_minimum', credits: 30, description: '系選修至少30學分。', source: 'major.pdf' },
+    ],
+  }],
+  courses: [
+    majorRecord('軟體系統', '選修 資訊系統設計'),
+    majorRecord('進階網路', '計算機網路技術'),
+    majorRecord('智慧控制', '人工智慧'),
+    majorRecord('資訊應用', '資訊應用技術'),
+    majorRecord('跨領域選修', '資訊系統設計'),
+    majorRecord('跨領域選修', '計算機網路技術'),
+    majorRecord('院共構', '選修 學院共構課程'),
+  ],
+};
+
+test('professional electives accrue once as credits and overlapping domains require explicit allocation', () => {
+  const rows = majorRows([majorRules.courses[0], majorRules.courses[4], majorRules.courses[6]]);
+  const analysis = analyzeTranscript(majorRules, majorProfile, { complete: true, rows });
+  assert.equal(analysis.completed.elective, 9);
+  assert.equal(analysis.completed.department_elective, 6);
+  const before = analysis.specialization;
+  assert.equal(before.domains.find((row) => row.label === '資訊系統設計').completedLowerBound, 3);
+  assert.equal(before.domains.find((row) => row.label === '計算機網路技術').earned, null);
+  assert.deepEqual(before.allocations[0].domains, ['資訊系統設計', '計算機網路技術']);
+  const assigned = { ...majorProfile, transcriptSpecialization: before, domainAllocations: { [before.allocations[0].id]: '計算機網路技術' } };
+  const after = evaluate(majorRules, assigned, [], '115-1');
+  assert.equal(after.specialization.find((row) => row.label === '計算機網路技術').earned, 3);
+  assert.equal(after.specialization.find((row) => row.label === '資訊系統設計').earned, 3);
+  assert.equal(after.specializationDetails.allocations.length, 0);
+});
+
+test('named professional fields and minimum are incomplete if older catalog labels were damaged', () => {
+  const damaged = { ...majorRules, courses: [majorRules.courses[0], majorRecord('簡化課名', '工智慧')] };
+  const analysis = analyzeTranscript(damaged, majorProfile, { complete: true, rows: [] });
+  assert.equal(analysis.specialization.domains.find((row) => row.label === '人工智慧').coverage, 'missing');
+  assert.equal(analysis.specialization.domains.find((row) => row.label === '人工智慧').missing, null);
+  assert.equal(analysis.specialization.gate.status, 'unknown');
+});
+
+test('exact professional domain coverage is not inherited from another program or entry year', () => {
+  const cohort = { ...majorRules, courses: [
+    majorRecord('舊組適用', '資訊系統設計', 3, '其他組'),
+    { ...majorRules.courses[0], entryYear: 114 },
+  ] };
+  const result = evaluate(cohort, majorProfile, [], '115-1');
+  assert.equal(result.specializationDetails, null);
+  assert.deepEqual(result.specialization, []);
+});
+
+test('confirmed professional field credits can establish the two-domain gate from partial history', () => {
+  const courses = [
+    ...majorRules.courses,
+    majorRecord('大型系統專題', '資訊系統設計', 12),
+    majorRecord('大型網路專題', '計算機網路技術', 12),
+  ];
+  const data = { ...majorRules, courses };
+  const partial = analyzeTranscript(data, majorProfile, majorRows(courses.slice(-2)));
+  assert.equal(partial.completed.department_elective, null);
+  assert.equal(partial.completedLowerBounds.department_elective, 24);
+  assert.equal(partial.specialization.gate.status, 'met');
+  assert.equal(partial.specialization.gate.earned, null);
+  assert.equal(partial.specialization.gate.completedLowerBound, 2);
+});

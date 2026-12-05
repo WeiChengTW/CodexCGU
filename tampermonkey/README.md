@@ -7,24 +7,27 @@
 1. 在 Tampermonkey 建立新腳本，貼上 `cgu-course-overlay.user.js` 並儲存。
 2. 登入長庚大學課程預選。預選期間可從「新增志願」視窗使用「加入課表」暫排。也可單獨開啟課程查詢暫排。[課程預選](https://catalog.cgu.edu.tw/booking) · [課程查詢](https://catalog.cgu.edu.tw/course)
 3. 若 GitHub Raw 尚未提供資料，在面板選擇「匯入本機 rules.json」，開啟 `data/rules.json`。
-4. 選擇系所、入學年度和適用的修業組別，依成績單填寫已認列學分。已知為零的項目可填 0。文字門檻可依校方審查結果自行標記。
+4. 在面板選「開啟成績查詢以匯入」，登入並等待校方的成績表載入，再按「匯入本頁成績」。返回預選頁，選擇系所、入學年度與修業組別。
+5. 查看必修、系內選修、通識與有規則可比對的專業領域。待確認科目可查開課單位，學分欄也可依校方確認結果補填。
 
-已修學分和暫選後的試算分開顯示。通識會依入學年度和領域計算，課程建議參考所選開課學期，系所建議則標明科目表來源。學程的申請及抵免以來源與系辦審查為準。未收錄的系所年度、缺欄或來源相互矛盾的門檻顯示待確認。
+已修學分採用成績表的「實得學分」。已修進度與暫選後的試算分開顯示。已達成的學分類別會提示無須補修。有可確認的缺口時，每項缺口列一門學分最接近的課程，同樣接近時優先顯示可補足的課程。各系選修門檻依入學年度，通識課程則對照實際修課學期。重複、抵免或歸屬不明的科目需依校方認列結果確認。
 
 目前有八組入學年度缺少可採用的本地系所規則，包括機械 115、電子 114–115、工設 115，以及醫學科學學士學位學程 112–115。
 
-腳本向公開課程目錄查班別節次。暫排與已修資料存於此瀏覽器，校方志願僅在頁面開啟時讀取，正式送出與調整志願仍由原頁面處理。
+匯入紀錄儲存在此瀏覽器的 Tampermonkey 腳本空間，可在面板清除。「查開課單位」只會把待確認科目的科目代號及修課學期送到校方公開課程目錄。GitHub Raw 提供的是公開規則 JSON。正式送出與調整志願由校方原頁面處理。
 
 ## 更新腳本或規則
 
 在儲存庫根目錄執行。匯出工具會以唯讀模式開啟 SQLite。
 
 ```bash
-python3 tampermonkey/build_rules_json.py
+python3 tampermonkey/build_rules_json.py --db cgu_courses_mysql/cgu_courses.db
 python3 tampermonkey/build_userscript.py
 node --test tampermonkey/*.test.cjs
 ```
 
-編輯入口是 `overlay.js`，打包工具會合併 `schedule.js`、`graduation.js` 與入口。把產出的 `cgu-course-overlay.user.js` 和 `data/rules.json` 一起發布到 GitHub 的 `main/tampermonkey/` 後，就能透過 Raw 安裝與載入規則。若更換儲存庫或分支，請在 `overlay.js` 更新安裝與資料網址後重新打包。
+匯出預設採用本機 `cgu_courses_mysql/cgu_courses.db`，沒有該檔案時使用專案根目錄的 `cgu_courses.db`。可用 `--db` 指定來源。打包工具會合併 `schedule.js`、`graduation.js`、`transcript.js` 與入口 `overlay.js`。
+
+把產出的 `cgu-course-overlay.user.js` 和 `data/rules.json` 一起發布到 GitHub 的 `main/tampermonkey/`，即可透過 Raw 安裝與載入規則。若更換儲存庫或分支，在 `overlay.js` 更新安裝與資料網址後重新打包。
 
 `sql/overlay_queries.sql` 記錄依照現有 SQLite 結構查詢課程、系所門檻、通識與學程的方法。

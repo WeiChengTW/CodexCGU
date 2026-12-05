@@ -38,7 +38,7 @@
     multi_computing: "多元・運算思維",
     cross_domain: "多元・跨域學習與實踐",
   };
-  const CREDIT_FIELDS = { total: "總學分", required: "系必修", elective: "系選修", general: "通識總學分" };
+  const CREDIT_FIELDS = { total: "總學分", required: "系必修", elective: "選修", general: "通識總學分" };
   const DASHBOARD_ID = "cgu-overlay-panel";
   const COURSE_PATH = /^\/course\/?$/i;
   const BOOKING_PATH = /^\/booking\/?$/i;
@@ -103,14 +103,14 @@
   function currentProfile() {
     const profile = { ...profileData, ...profileData.records[profileKey()] };
     if (!transcript || !state.rules || !graduation) return profile;
-    const keys = { rules: state.rules, transcript, cohort: profileKey() };
-    if (keys.rules !== transcriptAnalysis?.rules || keys.transcript !== transcriptAnalysis?.transcript || keys.cohort !== transcriptAnalysis?.cohort) {
+    const keys = { rules: state.rules, transcript, cohort: profileKey(), allocations: profile.domainAllocations, track: profile.trackName };
+    if (Object.entries(keys).some(([key, value]) => transcriptAnalysis?.[key] !== value)) {
       transcriptAnalysis = { ...keys, result: graduation.analyzeTranscript(state.rules, profile, transcript) };
     }
-    const { completed, completedCourses } = transcriptAnalysis.result;
+    const { completed, completedCourses, completedLowerBounds, specialization } = transcriptAnalysis.result;
     return { ...profile, completed: { ...profile.completed, ...Object.fromEntries(
       Object.entries(completed).filter(([, value]) => value != null)
-    ) }, completedCourses, analysis: transcriptAnalysis.result };
+    ) }, completedCourses, completedLowerBounds, transcriptSpecialization: specialization, analysis: transcriptAnalysis.result };
   }
 
   function readSavedTranscript() {
@@ -433,15 +433,16 @@
 
   const rowData = new WeakMap();
 
-  function markAdvice(table, entries) {
+  function markAdvice(entries) {
     const recommended = new Map();
     for (const entry of entries) {
       const { data, conflict, assessment } = entry;
-      if (conflict || coursesInTerm(data.term).some((course) => courseKey(course) === courseKey(data))) continue;
+      if (conflict) continue;
       if (assessment?.status !== "recommended") continue;
-      const gate = assessment.assessments.find((item) => item.wouldApply && item.missing > 0 && item.unit === "學分")
+      const gate = assessment.assessments.find((item) => item.wouldApply && item.missing > 0 && item.key === "department_elective")
+        || assessment.assessments.find((item) => item.wouldApply && item.missing > 0 && item.unit === "學分")
         || assessment.assessments.find((item) => item.wouldApply && item.missing > 0);
-      if (!gate || gate.projectedMissing === 0) continue;
+      if (!gate || gate.projectedMissing === 0 || !assessment.fit) continue;
       const group = `${data.term}:${gate.key}`;
       const current = recommended.get(group);
       if (!current || assessment.fit.distance < current.assessment.fit.distance ||
@@ -452,7 +453,7 @@
     const winners = new Set(recommended.values());
     for (const entry of entries) {
       const { assessment, title } = entry;
-      const label = winners.has(entry) ? "推薦補缺" : assessment?.status === "fulfilled" ? "此類已達標"
+      const label = winners.has(entry) ? "推薦補缺" : assessment?.status === "fulfilled" ? "此類已達標・無須補修"
         : assessment?.status === "completed" ? "已修過" : "";
       let badge = title?.querySelector(".cgu-row-advice");
       if (!label) {
@@ -469,7 +470,6 @@
         badge.title = assessment.reason;
       }
     }
-    for (const badge of table.querySelectorAll("td:not(.cgu-course-name) .cgu-row-advice")) badge.remove();
   }
 
   function scanRows(table, official = false) {
@@ -537,7 +537,7 @@
         adviceRows.push({ data, title, assessment: advice, conflict: conflicting.length > 0 || chosen.has(key) });
       }
     }
-    if (!official) markAdvice(table, adviceRows);
+    if (!official) markAdvice(adviceRows);
     return resultsTerm;
   }
 
@@ -557,11 +557,16 @@
       return;
     }
     if (isGrade()) {
+      courseAdvice = null;
       mountGradePanel();
       return;
     }
     if (isBooking()) {
-      if (updateBooking()) renderPanel();
+      if (updateBooking()) {
+        renderPanel();
+        const child = frameDocument?.getElementById("tb1");
+        if (child) scanRows(child);
+      }
       return;
     }
     state.booked.clear();
@@ -576,6 +581,7 @@
     if (term !== state.term) {
       state.term = term;
       renderPanel();
+      scanRows(table);
     }
   }
 
@@ -805,7 +811,10 @@
     const form = el("form");
     const basic = el("div", "cgu-fields");
     const domains = el("div", "cgu-fields");
-    for (const [key, name] of Object.entries({ ...CREDIT_FIELDS, ...DOMAIN_FIELDS })) {
+    const credits = { ...CREDIT_FIELDS };
+    const program = getPrograms().find((item) => item.programName === profile.programName);
+    if (program?.rules?.some((rule) => rule.key === "department_elective_minimum")) credits.department_elective = "系內選修";
+    for (const [key, name] of Object.entries({ ...credits, ...DOMAIN_FIELDS })) {
       const input = el("input");
       input.type = "number";
       input.min = "0";
@@ -816,7 +825,7 @@
       input.setAttribute("aria-label", `已修${name}`);
       const label = el("label", "", `已修${name}`);
       label.append(input);
-      (key in CREDIT_FIELDS ? basic : domains).append(label);
+      (key in credits ? basic : domains).append(label);
     }
     form.append(basic, domains);
     const submit = el("button", "", "儲存已修學分");
@@ -825,9 +834,9 @@
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const record = profileData.records[profileKey()] ??= { completed: {}, confirmations: {} };
-      record.completed = Object.fromEntries([...new FormData(form)]
+      record.completed = { ...record.completed, ...Object.fromEntries([...new FormData(form)]
         .filter(([key]) => profile.analysis?.completed[key] == null)
-        .map(([key, value]) => [key, amount(value)]));
+        .map(([key, value]) => [key, amount(value)])) };
       refresh();
       panel.querySelector("form button[type=submit]")?.focus();
     });
@@ -844,7 +853,7 @@
     refresh();
   }
 
-  async function importTranscript() {
+  function importTranscript() {
     if (importInProgress) return;
     const data = transcriptReader.readPage(document);
     if (!data) {
@@ -886,7 +895,7 @@
 
   function renderTranscript(profile) {
     const section = el("section", "cgu-section cgu-transcript");
-    section.append(heading("成績查詢與實得學分", transcript ? new Date(transcript.importedAt).toLocaleDateString("zh-TW") : ""));
+    section.append(heading("成績查詢與實得學分", transcript?.importedAt ? new Date(transcript.importedAt).toLocaleDateString("zh-TW") : ""));
     const actions = el("div", "cgu-transcript-actions");
     if (isGrade()) actions.append(button("匯入本頁成績", "", importTranscript));
     else {
@@ -952,26 +961,27 @@
   }
 
   function progressLine(rule) {
-    const { label, target, earned, projected, missing, status, unit = "學分" } = rule;
+    const { label, target, earned, completedLowerBound, projected, missing, status, unit = "學分" } = rule;
+    const shownEarned = earned ?? completedLowerBound;
     const line = el("div", "cgu-progress");
     line.append(el("span", "", label));
     const bar = el("span", "cgu-bar");
     bar.setAttribute("aria-hidden", "true");
-    if (target > 0 && earned != null) {
+    if (target > 0 && shownEarned != null) {
       const preview = el("span");
-      const shown = Math.min(target, Math.max(earned, projected ?? 0));
+      const shown = Math.min(target, Math.max(shownEarned, projected ?? 0));
       preview.style.width = `${shown / target * 100}%`;
       const actual = el("i");
-      actual.style.width = `${shown > 0 ? Math.min(100, earned / shown * 100) : 0}%`;
+      actual.style.width = `${shown > 0 ? Math.min(100, shownEarned / shown * 100) : 0}%`;
       preview.append(actual);
       bar.append(preview);
     }
     line.append(bar);
-    const excess = earned != null && target != null ? Number((earned - target).toFixed(6)) : 0;
-    const statusText = status === "met" ? (excess > 0 ? `超過 ${formatNumber(excess)} ${unit}` : "✓ 達成") : status === "missing" && missing != null
+    const excess = shownEarned != null && target != null ? Number((shownEarned - target).toFixed(6)) : 0;
+    const statusText = status === "met" ? (excess > 0 ? `${earned == null ? "至少" : ""}超過 ${formatNumber(excess)} ${unit}` : "✓ 達成") : status === "missing" && missing != null
       ? `缺 ${formatNumber(missing)} ${unit}` : "待確認";
     const outcome = el("span", `cgu-status cgu-${status}`, statusText);
-    if (target != null) outcome.append(el("small", "", ` ｜${earned == null ? "待確認" : formatNumber(earned)} / ${formatNumber(target)} ${unit}`));
+    if (target != null) outcome.append(el("small", "", ` ｜${shownEarned == null ? "待確認" : `${earned == null ? "至少 " : ""}${formatNumber(shownEarned)}`} / ${formatNumber(target)} ${unit}`));
     if (projected != null && projected > (earned ?? 0)) {
       const preview = rule.projectedMissing == null ? formatNumber(projected) :
         rule.projectedMissing === 0 ? "預計達成" : `暫選後缺 ${formatNumber(rule.projectedMissing)}`;
@@ -979,6 +989,55 @@
     }
     line.append(outcome);
     return line;
+  }
+
+  function renderSpecialization(info, profile) {
+    if (!info?.domains?.length) return null;
+    const details = rememberDetails("specialization", "系內專業選修領域");
+    if (info.description) details.append(el("p", "cgu-muted", info.description));
+    const tracks = info.tracks || (info.trackRequired || info.gate?.key === "major_track_course_count" ? ["化學工程組", "材料工程組"] : []);
+    if (tracks.length) {
+      const options = tracks.map((track) => {
+        const value = typeof track === "string" ? track : track.name;
+        return [value, value];
+      });
+      details.append(selectField("專業選修組別", options, profile.trackName, (value) => {
+        const record = profileData.records[profileKey()] ??= { completed: {}, confirmations: {} };
+        record.trackName = value;
+        refresh();
+      }));
+    }
+    if (info.gate) details.append(progressLine(info.gate));
+    if (info.gate?.requiredCourse) details.append(el("p", "cgu-muted",
+      `組別指定科目：${info.gate.requiredCourse}・${statusLabels[info.gate.requiredCourseStatus] || "待確認"}`));
+    const list = el("ul", "cgu-list");
+    for (const rule of info.domains) {
+      if (rule.target != null) {
+        const line = progressLine(rule);
+        if (rule.coverage === "missing") line.title = "資料庫暫缺此領域的課程分類資料。";
+        details.append(line);
+      } else {
+        const credits = rule.earned ?? rule.completedLowerBound;
+        const value = credits == null ? "待確認" : `${rule.earned == null ? "至少 " : ""}${formatNumber(credits)} ${rule.unit || "學分"}`;
+        list.append(el("li", "", `${rule.label} ・${value}`));
+      }
+    }
+    if (list.children.length) details.append(list);
+    for (const allocation of info.allocations || []) {
+      const options = (allocation.domains || []).map((domain) => {
+        const key = typeof domain === "string" ? domain : domain.key;
+        return [key, info.domains.find((item) => item.key === key)?.label || domain.label || key];
+      });
+      if (!allocation.id || options.length < 2) continue;
+      const label = typeof allocation.course === "string" ? allocation.course : allocation.course?.name || "同屬多領域的課程";
+      details.append(selectField(label, options, profile.domainAllocations?.[allocation.id], (value) => {
+        const record = profileData.records[profileKey()] ??= { completed: {}, confirmations: {} };
+        record.domainAllocations = { ...record.domainAllocations, [allocation.id]: value };
+        refresh();
+      }, "選擇採認領域"));
+    }
+    for (const source of info.sources || []) appendSource(details, source);
+    return details;
   }
 
   function renderManual(rules) {
@@ -1044,7 +1103,7 @@
     });
     const programs = result.studyPrograms || [];
     const section = el("section", "cgu-section");
-    const electiveGates = new Set(["elective", "core", "core_arts_credits", "core_civic_credits", "multi"]);
+    const electiveGates = new Set(["elective", "department_elective", "core", "core_arts_credits", "core_civic_credits", "multi"]);
     const fulfilled = result.numeric.filter((rule) => electiveGates.has(rule.key) && rule.status === "met");
     if (fulfilled.length) {
       section.append(el("p", "cgu-muted",
@@ -1114,7 +1173,7 @@
       details.append(list);
       section.append(details);
     }
-    if (!section.childNodes.length) {
+    if (!recommendations.length && !programs.length && !fulfilled.length) {
       const missing = result.numeric.some((rule) => rule.status === "missing");
       const label = missing ? "所選學期暫無可確認對應缺口的課程建議。" : "有可確認的學分缺口時，這裡會顯示相關課程。";
       section.append(el("p", "cgu-muted", label));
@@ -1136,16 +1195,18 @@
         const message = getPrograms().length > 1 ? "請選擇修業組別以套用門檻。" : "此系所與入學年度的規則資料待補。";
         section.append(el("p", "cgu-muted", message));
       }
-      const primary = result.numeric.filter((rule) => rule.key in CREDIT_FIELDS);
-      for (const [key, label] of Object.entries(CREDIT_FIELDS)) {
+      const credits = { ...CREDIT_FIELDS };
+      if (result.numeric.some((rule) => rule.key === "department_elective")) credits.department_elective = "系內選修";
+      const primary = result.numeric.filter((rule) => rule.key in credits);
+      for (const [key, label] of Object.entries(credits)) {
         const row = primary.find((rule) => rule.key === key) || { label, status: "unknown" };
         section.append(progressLine(row));
-        const evidence = profile.analysis?.breakdown[key];
-        if (row.earned == null && evidence?.credits > 0) {
+      const evidence = profile.analysis?.breakdown[key];
+      if (row.completedLowerBound == null && row.earned == null && evidence?.credits > 0) {
           section.append(el("p", "cgu-muted", `${label}已對應至少 ${formatNumber(evidence.credits)} 學分。`));
         }
       }
-      const domainRules = result.numeric.filter((rule) => !(rule.key in CREDIT_FIELDS));
+      const domainRules = result.numeric.filter((rule) => !(rule.key in credits));
       if (domainRules.length) {
         const details = rememberDetails("domains", "通識領域與學分");
         details.open = !state.detailsOpen.has("hide-domains");
@@ -1154,18 +1215,19 @@
           else state.detailsOpen.add("hide-domains");
         });
         for (const rule of domainRules) details.append(progressLine(rule));
-        if (profile.analysis) {
+        if (result.generalDomains?.length) {
           const list = el("ul", "cgu-list");
-          for (const [key, label] of Object.entries(DOMAIN_FIELDS)) {
-            const evidence = profile.analysis.breakdown[key];
-            const shown = profile.completed[key];
-            if (shown == null && !evidence?.credits) continue;
-            list.append(el("li", "", `${label} ・${shown == null ? "已對應至少 " : ""}${formatNumber(shown ?? evidence.credits)} 學分`));
+          for (const row of result.generalDomains) {
+            const shown = row.earned ?? row.completedLowerBound;
+            const amount = shown == null ? "待確認" : `${row.earned == null ? "已對應至少 " : ""}${formatNumber(shown)} 學分`;
+            list.append(el("li", "", `${row.label} ・${amount}`));
           }
           if (list.children.length) details.append(list);
         }
         section.append(details);
       }
+      const practice = renderSpecialization(result.specializationDetails, profile);
+      if (practice) section.append(practice);
       for (const warning of result.warnings || []) section.append(el("p", "cgu-conflict-text", warning));
       if (eligibleCandidates.length !== candidates.length) {
         section.append(el("p", "cgu-muted", "排除衝堂後，才會把相關課程計入學分試算。"));
@@ -1195,7 +1257,9 @@
       section.append(renderRecommendations(result));
     }
     section.append(renderProfile(profile));
-    section.append(el("p", "cgu-muted", "畢業審核以系辦與教務處為準。"));
+    const source = state.rules.source?.kind === "local_sqlite" ? "規則來源為 SQLite 匯出。"
+      : state.rules.source?.kind === "phpmyadmin_json" ? "規則來源為課程資料庫匯出。" : "";
+    section.append(el("p", "cgu-muted", `${source}畢業審核以系辦與教務處為準。`));
     return section;
   }
 
@@ -1229,9 +1293,9 @@
               // The loaded rules remain active for this tab if storage is full.
             }
           } catch (_) {
-            state.rulesError = "無法匯入規則。請選擇由 SQLite 匯出的 rules.json。";
+            state.rulesError = "無法匯入規則。請選擇課程資料庫匯出的 rules.json。";
           }
-            refresh();
+          refresh();
         });
         label.append(input);
         panel.append(label);

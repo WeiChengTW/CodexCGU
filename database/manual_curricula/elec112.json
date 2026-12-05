@@ -1,0 +1,1715 @@
+{
+  "source": "CGU_112起課程資料/工程學院/電子工程學系/PDF_大學部必選修科目表_112學年度入學適用(2023.11.13版).pdf_(212.5K)_eda628ee5946.pdf",
+  "sha256": "a6dea7430a7e8483c7a6c36154b8b8f8fe2114496398a8a07e1d02fecc0094bb",
+  "issues": ["第 2 頁綠能照明領域大二下有一格 3 學分，原表課名欄空白。"],
+  "curricula": [
+    {
+      "program_name": "大學部（常規學制）",
+      "graduation_credits": 129,
+      "required_credits": 69,
+      "elective_credits": 31,
+      "general_education_credits": 29,
+      "notes": "第1–2頁為兩種學制共用科目表。綠能照明領域第2頁大二下欄有一格3學分，對應的科目名稱欄沒有文字。",
+      "courses": [
+        {
+          "name": "微積分(1)",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "1",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜1年級上｜微積分(1)｜3學分"
+        },
+        {
+          "name": "微積分(2)",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "1",
+          "semester": "下",
+          "page": 1,
+          "raw": "專業必修｜1年級下｜微積分(2)｜3學分"
+        },
+        {
+          "name": "普通物理學(1)",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "1",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜1年級上｜普通物理學(1)｜3學分"
+        },
+        {
+          "name": "普通物理學(2)",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "1",
+          "semester": "下",
+          "page": 1,
+          "raw": "專業必修｜1年級下｜普通物理學(2)｜3學分"
+        },
+        {
+          "name": "普通物理學實驗(1)",
+          "credits": 1,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "1",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜1年級上｜普通物理學實驗(1)｜1學分"
+        },
+        {
+          "name": "普通物理學實驗(2)",
+          "credits": 1,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "1",
+          "semester": "下",
+          "page": 1,
+          "raw": "專業必修｜1年級下｜普通物理學實驗(2)｜1學分"
+        },
+        {
+          "name": "普通化學",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "1",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜1年級上｜普通化學｜3學分"
+        },
+        {
+          "name": "普通化學實驗",
+          "credits": 1,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "1",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜1年級上｜普通化學實驗｜1學分"
+        },
+        {
+          "name": "計算機概論",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "1",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜1年級上｜計算機概論｜3學分"
+        },
+        {
+          "name": "邏輯設計",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "1",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜1年級上｜邏輯設計｜3學分"
+        },
+        {
+          "name": "電路學(一)",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "1",
+          "semester": "下",
+          "page": 1,
+          "raw": "專業必修｜1年級下｜電路學(一)｜3學分"
+        },
+        {
+          "name": "工程數學(線性代數)",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "1",
+          "semester": "下",
+          "page": 1,
+          "raw": "專業必修｜1年級下｜工程數學(線性代數)｜3學分"
+        },
+        {
+          "name": "程式設計",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "1",
+          "semester": "下",
+          "page": 1,
+          "raw": "專業必修｜1年級下｜程式設計｜3學分"
+        },
+        {
+          "name": "電路學(二)",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "2",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜2年級上｜電路學(二)｜3學分"
+        },
+        {
+          "name": "電子學(1)",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "2",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜2年級上｜電子學(1)｜3學分"
+        },
+        {
+          "name": "電子學(2)",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "2",
+          "semester": "下",
+          "page": 1,
+          "raw": "專業必修｜2年級下｜電子學(2)｜3學分"
+        },
+        {
+          "name": "電子電路實驗(1)",
+          "credits": 1,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "2",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜2年級上｜電子電路實驗(1)｜1學分"
+        },
+        {
+          "name": "電子電路實驗(2)",
+          "credits": 1,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "2",
+          "semester": "下",
+          "page": 1,
+          "raw": "專業必修｜2年級下｜電子電路實驗(2)｜1學分"
+        },
+        {
+          "name": "工程數學(微分方程)",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "2",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜2年級上｜工程數學(微分方程)｜3學分",
+          "notes": "先修大一微積分(2)須達60分（第3頁）。"
+        },
+        {
+          "name": "近代物理",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "2",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜2年級上｜近代物理｜3學分"
+        },
+        {
+          "name": "電子工程概論",
+          "credits": 1,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "2",
+          "semester": "下",
+          "page": 1,
+          "raw": "專業必修｜2年級下｜電子工程概論｜1學分"
+        },
+        {
+          "name": "半導體元件物理導論",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "2",
+          "semester": "下",
+          "page": 1,
+          "raw": "專業必修｜2年級下｜半導體元件物理導論｜3學分"
+        },
+        {
+          "name": "電磁學(1)",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "3",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜3年級上｜電磁學(1)｜3學分"
+        },
+        {
+          "name": "電磁學(2)",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "專業必修｜3年級下｜電磁學(2)｜3學分"
+        },
+        {
+          "name": "電子學(3)",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "3",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜3年級上｜電子學(3)｜3學分"
+        },
+        {
+          "name": "超大型積體電路設計導論",
+          "credits": 3,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "3",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜3年級上｜超大型積體電路設計導論｜3學分"
+        },
+        {
+          "name": "電子電路實驗(3)",
+          "credits": 1,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "3",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜3年級上｜電子電路實驗(3)｜1學分"
+        },
+        {
+          "name": "專題研究(1)",
+          "credits": 1,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "專業必修｜3年級下｜專題研究(1)｜1學分"
+        },
+        {
+          "name": "專題研究(2)",
+          "credits": 1,
+          "requirement": "required",
+          "category": "專業必修",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 1,
+          "raw": "專業必修｜4年級上｜專題研究(2)｜1學分",
+          "notes": "常規學制必修。暑期學制以跨領域實務專題，及嵌入式系統設計與實作／類比積體電路實作二擇一抵免（第3頁）。"
+        },
+        {
+          "name": "英文口說與報告(1)",
+          "credits": 2,
+          "requirement": "elective",
+          "category": "院共構課程",
+          "grade_year": "3",
+          "semester": "上",
+          "page": 1,
+          "raw": "院共構課程｜3年級上｜英文口說與報告(1)｜2學分"
+        },
+        {
+          "name": "英文口說與報告(2)",
+          "credits": 2,
+          "requirement": "elective",
+          "category": "院共構課程",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "院共構課程｜3年級下｜英文口說與報告(2)｜2學分"
+        },
+        {
+          "name": "電子學(一)演練",
+          "credits": 1,
+          "requirement": "elective",
+          "category": "共同選修",
+          "grade_year": "2",
+          "semester": "上",
+          "page": 1,
+          "raw": "共同選修｜2年級上｜電子學(一)演練｜1學分"
+        },
+        {
+          "name": "海外研習",
+          "credits": 1,
+          "requirement": "elective",
+          "category": "共同選修",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "共同選修｜3年級下｜海外研習｜1學分",
+          "notes": "先完成海外交換學習並歸國後始可選修（第3頁）。"
+        },
+        {
+          "name": "校外實習",
+          "credits": 4,
+          "requirement": "elective",
+          "category": "共同選修",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 1,
+          "raw": "共同選修｜4年級上｜校外實習｜4學分"
+        },
+        {
+          "name": "企業實習(1)",
+          "credits": 6,
+          "requirement": "elective",
+          "category": "共同選修",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 1,
+          "raw": "共同選修｜4年級上｜企業實習(1)｜6學分",
+          "notes": "企業實習(1)(2)合計最多採認選修6學分（第3頁）。"
+        },
+        {
+          "name": "企業實習(2)",
+          "credits": 6,
+          "requirement": "elective",
+          "category": "共同選修",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "共同選修｜4年級下｜企業實習(2)｜6學分",
+          "notes": "企業實習(1)(2)合計最多採認選修6學分（第3頁）。"
+        },
+        {
+          "name": "海外研習",
+          "credits": 1,
+          "requirement": "elective",
+          "category": "共同選修",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 1,
+          "raw": "共同選修｜4年級上｜海外研習｜1學分",
+          "notes": "先完成海外交換學習並歸國後始可選修（第3頁）。"
+        },
+        {
+          "name": "創意生醫感測電子實驗",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "電子智慧學程",
+          "grade_year": "1",
+          "semester": "暑",
+          "page": 1,
+          "raw": "電子智慧學程｜1年級暑｜創意生醫感測電子實驗｜3學分",
+          "notes": "得認列為一門選修實驗課（第3頁）。"
+        },
+        {
+          "name": "FPGA實作",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "電子智慧學程",
+          "grade_year": "1",
+          "semester": "暑",
+          "page": 1,
+          "raw": "電子智慧學程｜1年級暑｜FPGA實作｜3學分"
+        },
+        {
+          "name": "印刷電路板之系統整合設計與實作",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "電子智慧學程",
+          "grade_year": "2",
+          "semester": "暑",
+          "page": 1,
+          "raw": "電子智慧學程｜2年級暑｜印刷電路板之系統整合設計與實作｜3學分",
+          "notes": "原表依所屬學程／專業領域重複列示。"
+        },
+        {
+          "name": "嵌入式系統設計與實作",
+          "credits": 4,
+          "requirement": "elective",
+          "category": "電子智慧學程",
+          "grade_year": "3",
+          "semester": "暑",
+          "page": 1,
+          "raw": "電子智慧學程｜3年級暑｜嵌入式系統設計與實作｜4學分",
+          "notes": "暑期學制抵免專題研究(2)的二擇一課程（第3頁）。"
+        },
+        {
+          "name": "類比積體電路實作",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "電子智慧學程",
+          "grade_year": "3",
+          "semester": "暑",
+          "page": 1,
+          "raw": "電子智慧學程｜3年級暑｜類比積體電路實作｜3學分",
+          "notes": "暑期學制抵免專題研究(2)的二擇一課程（第3頁）。"
+        },
+        {
+          "name": "跨領域實務專題",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "電子智慧學程",
+          "grade_year": "3",
+          "semester": "暑",
+          "page": 1,
+          "raw": "電子智慧學程｜3年級暑｜跨領域實務專題｜3學分",
+          "notes": "暑期學制抵免專題研究(2)的指定課程（第3頁）。"
+        },
+        {
+          "name": "訊號與系統",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "2",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜2年級下｜訊號與系統｜3學分"
+        },
+        {
+          "name": "向量分析與複變函數",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "2",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜2年級下｜向量分析與複變函數｜3學分"
+        },
+        {
+          "name": "印刷電路板之系統整合設計與實作",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "2",
+          "semester": "暑",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜2年級暑｜印刷電路板之系統整合設計與實作｜3學分",
+          "notes": "原表依所屬學程／專業領域重複列示。"
+        },
+        {
+          "name": "通訊原理",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "3",
+          "semester": "上",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜3年級上｜通訊原理｜3學分"
+        },
+        {
+          "name": "數值方法",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜3年級下｜數值方法｜3學分"
+        },
+        {
+          "name": "通訊電子學",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜3年級下｜通訊電子學｜3學分"
+        },
+        {
+          "name": "通訊設計實驗",
+          "credits": 1,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜3年級下｜通訊設計實驗｜1學分"
+        },
+        {
+          "name": "數位通訊",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜3年級下｜數位通訊｜3學分"
+        },
+        {
+          "name": "工程數學(機率與統計)",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜3年級下｜工程數學(機率與統計)｜3學分"
+        },
+        {
+          "name": "電波工程實驗",
+          "credits": 1,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜3年級下｜電波工程實驗｜1學分"
+        },
+        {
+          "name": "類比積體電路實作",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "3",
+          "semester": "暑",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜3年級暑｜類比積體電路實作｜3學分"
+        },
+        {
+          "name": "通訊積體電路設計",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜4年級上｜通訊積體電路設計｜3學分"
+        },
+        {
+          "name": "被動微波電路設計",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜4年級上｜被動微波電路設計｜3學分"
+        },
+        {
+          "name": "元件量測與可靠性",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜4年級上｜元件量測與可靠性｜3學分"
+        },
+        {
+          "name": "電波工程",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜4年級下｜電波工程｜3學分"
+        },
+        {
+          "name": "光纖通訊",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜4年級下｜光纖通訊｜3學分"
+        },
+        {
+          "name": "高頻電路設計",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜4年級下｜高頻電路設計｜3學分"
+        },
+        {
+          "name": "微波濾波器設計",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜4年級下｜微波濾波器設計｜3學分"
+        },
+        {
+          "name": "醫療電子臨床導入",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜4年級下｜醫療電子臨床導入｜3學分"
+        },
+        {
+          "name": "生醫植入晶片系統專題",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜4年級上｜生醫植入晶片系統專題｜3學分"
+        },
+        {
+          "name": "天線",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜4年級下｜天線｜3學分"
+        },
+        {
+          "name": "數位通信積體電路設計",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜4年級下｜數位通信積體電路設計｜3學分"
+        },
+        {
+          "name": "數位積體電路設計",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "高頻通訊電子領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "高頻通訊電子領域｜4年級下｜數位積體電路設計｜3學分"
+        },
+        {
+          "name": "創意生醫感測電子實驗",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "1",
+          "semester": "暑",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜1年級暑｜創意生醫感測電子實驗｜3學分",
+          "notes": "得認列為一門選修實驗課（第3頁）。"
+        },
+        {
+          "name": "FPGA實作",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "1",
+          "semester": "暑",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜1年級暑｜FPGA實作｜3學分"
+        },
+        {
+          "name": "資料結構",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "2",
+          "semester": "上",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜2年級上｜資料結構｜3學分"
+        },
+        {
+          "name": "數位系統設計",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "2",
+          "semester": "上",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜2年級上｜數位系統設計｜3學分",
+          "notes": "先修大一邏輯設計須達60分（第3頁）。"
+        },
+        {
+          "name": "數位系統設計實驗",
+          "credits": 1,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "2",
+          "semester": "下",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜2年級下｜數位系統設計實驗｜1學分"
+        },
+        {
+          "name": "計算機組織",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "2",
+          "semester": "下",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜2年級下｜計算機組織｜3學分"
+        },
+        {
+          "name": "訊號與系統",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "2",
+          "semester": "下",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜2年級下｜訊號與系統｜3學分"
+        },
+        {
+          "name": "向量分析與複變函數",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "2",
+          "semester": "下",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜2年級下｜向量分析與複變函數｜3學分"
+        },
+        {
+          "name": "印刷電路板之系統整合設計與實作",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "2",
+          "semester": "暑",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜2年級暑｜印刷電路板之系統整合設計與實作｜3學分",
+          "notes": "原表依所屬學程／專業領域重複列示。"
+        },
+        {
+          "name": "微處理機",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "3",
+          "semester": "上",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜3年級上｜微處理機｜3學分"
+        },
+        {
+          "name": "通訊原理",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "3",
+          "semester": "上",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜3年級上｜通訊原理｜3學分"
+        },
+        {
+          "name": "數位訊號處理",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "3",
+          "semester": "上",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜3年級上｜數位訊號處理｜3學分"
+        },
+        {
+          "name": "數值方法",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜3年級下｜數值方法｜3學分"
+        },
+        {
+          "name": "積體電路設計實驗",
+          "credits": 1,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜3年級下｜積體電路設計實驗｜1學分"
+        },
+        {
+          "name": "微處理機實驗",
+          "credits": 1,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜3年級下｜微處理機實驗｜1學分"
+        },
+        {
+          "name": "工程數學(機率與統計)",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜3年級下｜工程數學(機率與統計)｜3學分"
+        },
+        {
+          "name": "電波工程實驗",
+          "credits": 1,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜3年級下｜電波工程實驗｜1學分"
+        },
+        {
+          "name": "嵌入式系統設計與實作",
+          "credits": 4,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "3",
+          "semester": "暑",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜3年級暑｜嵌入式系統設計與實作｜4學分"
+        },
+        {
+          "name": "類比積體電路實作",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "3",
+          "semester": "暑",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜3年級暑｜類比積體電路實作｜3學分"
+        },
+        {
+          "name": "類比積體電路",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜4年級上｜類比積體電路｜3學分"
+        },
+        {
+          "name": "通訊積體電路設計",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜4年級上｜通訊積體電路設計｜3學分"
+        },
+        {
+          "name": "元件量測與可靠性",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜4年級上｜元件量測與可靠性｜3學分"
+        },
+        {
+          "name": "生醫電子學",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜4年級下｜生醫電子學｜3學分"
+        },
+        {
+          "name": "DIP設計概論",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜4年級下｜DIP設計概論｜3學分"
+        },
+        {
+          "name": "醫療電子臨床導入",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜4年級下｜醫療電子臨床導入｜3學分"
+        },
+        {
+          "name": "數位通信積體電路設計",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜4年級下｜數位通信積體電路設計｜3學分"
+        },
+        {
+          "name": "數位積體電路設計",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "人工智慧與晶片系統領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "人工智慧與晶片系統領域｜4年級下｜數位積體電路設計｜3學分"
+        },
+        {
+          "name": "創意生醫感測電子實驗",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "1",
+          "semester": "暑",
+          "page": 1,
+          "raw": "奈米材料製程領域｜1年級暑｜創意生醫感測電子實驗｜3學分",
+          "notes": "得認列為一門選修實驗課（第3頁）。"
+        },
+        {
+          "name": "材料科學導論",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "2",
+          "semester": "上",
+          "page": 1,
+          "raw": "奈米材料製程領域｜2年級上｜材料科學導論｜3學分"
+        },
+        {
+          "name": "固態物理導論",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "2",
+          "semester": "下",
+          "page": 1,
+          "raw": "奈米材料製程領域｜2年級下｜固態物理導論｜3學分"
+        },
+        {
+          "name": "向量分析與複變函數",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "2",
+          "semester": "下",
+          "page": 1,
+          "raw": "奈米材料製程領域｜2年級下｜向量分析與複變函數｜3學分"
+        },
+        {
+          "name": "材料結構與特性",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "3",
+          "semester": "上",
+          "page": 1,
+          "raw": "奈米材料製程領域｜3年級上｜材料結構與特性｜3學分"
+        },
+        {
+          "name": "光電材料",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "奈米材料製程領域｜3年級下｜光電材料｜3學分"
+        },
+        {
+          "name": "半導體實驗",
+          "credits": 1,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "3",
+          "semester": "上",
+          "page": 1,
+          "raw": "奈米材料製程領域｜3年級上｜半導體實驗｜1學分",
+          "notes": "同一課名下，大三上下學期各列1學分。"
+        },
+        {
+          "name": "半導體實驗",
+          "credits": 1,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 1,
+          "raw": "奈米材料製程領域｜3年級下｜半導體實驗｜1學分",
+          "notes": "同一課名下，大三上下學期各列1學分。"
+        },
+        {
+          "name": "量子物理",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 1,
+          "raw": "奈米材料製程領域｜4年級上｜量子物理｜3學分"
+        },
+        {
+          "name": "材料分析",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 1,
+          "raw": "奈米材料製程領域｜4年級下｜材料分析｜3學分"
+        },
+        {
+          "name": "奈米材料與元件",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 1,
+          "raw": "奈米材料製程領域｜4年級上｜奈米材料與元件｜3學分"
+        },
+        {
+          "name": "半導體製程",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 2,
+          "raw": "奈米材料製程領域｜3年級下｜半導體製程｜3學分"
+        },
+        {
+          "name": "工程數學(機率與統計)",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 2,
+          "raw": "奈米材料製程領域｜3年級下｜工程數學(機率與統計)｜3學分"
+        },
+        {
+          "name": "半導體元件設計",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 2,
+          "raw": "奈米材料製程領域｜3年級下｜半導體元件設計｜3學分"
+        },
+        {
+          "name": "電路板基礎工程",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 2,
+          "raw": "奈米材料製程領域｜3年級下｜電路板基礎工程｜3學分"
+        },
+        {
+          "name": "數值方法",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 2,
+          "raw": "奈米材料製程領域｜3年級下｜數值方法｜3學分"
+        },
+        {
+          "name": "元件量測與可靠性",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 2,
+          "raw": "奈米材料製程領域｜4年級上｜元件量測與可靠性｜3學分"
+        },
+        {
+          "name": "非揮發性記憶體元件與製程",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "奈米材料製程領域｜4年級下｜非揮發性記憶體元件與製程｜3學分"
+        },
+        {
+          "name": "液晶顯示器薄膜製程技術",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "奈米材料製程領域｜4年級下｜液晶顯示器薄膜製程技術｜3學分"
+        },
+        {
+          "name": "醫療電子臨床導入",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 2,
+          "raw": "奈米材料製程領域｜4年級上｜醫療電子臨床導入｜3學分"
+        },
+        {
+          "name": "微機電元件與系統",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "奈米材料製程領域｜4年級下｜微機電元件與系統｜3學分"
+        },
+        {
+          "name": "太陽能晶片與系統專題",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "奈米材料製程領域｜4年級下｜太陽能晶片與系統專題｜3學分"
+        },
+        {
+          "name": "半導體製造科技",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "奈米材料製程領域｜4年級下｜半導體製造科技｜3學分"
+        },
+        {
+          "name": "半導體元件製造與發展實務",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "奈米材料製程領域｜4年級下｜半導體元件製造與發展實務｜3學分"
+        },
+        {
+          "name": "半導體元件物理及特性",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "奈米材料製程領域｜4年級下｜半導體元件物理及特性｜3學分"
+        },
+        {
+          "name": "專案實習",
+          "credits": 4,
+          "requirement": "elective",
+          "category": "奈米材料製程領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "奈米材料製程領域｜4年級下｜專案實習｜4學分"
+        },
+        {
+          "name": "材料科學導論",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "2",
+          "semester": "上",
+          "page": 2,
+          "raw": "綠能照明領域｜2年級上｜材料科學導論｜3學分"
+        },
+        {
+          "name": "固態物理導論",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "2",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜2年級下｜固態物理導論｜3學分"
+        },
+        {
+          "name": "材料結構與特性",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "3",
+          "semester": "上",
+          "page": 2,
+          "raw": "綠能照明領域｜3年級上｜材料結構與特性｜3學分"
+        },
+        {
+          "name": "光電材料",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜3年級下｜光電材料｜3學分"
+        },
+        {
+          "name": "半導體製程",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜3年級下｜半導體製程｜3學分"
+        },
+        {
+          "name": "半導體實驗",
+          "credits": 1,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "3",
+          "semester": "上",
+          "page": 2,
+          "raw": "綠能照明領域｜3年級上｜半導體實驗｜1學分",
+          "notes": "同一課名下，大三上下學期各列1學分。"
+        },
+        {
+          "name": "半導體實驗",
+          "credits": 1,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜3年級下｜半導體實驗｜1學分",
+          "notes": "同一課名下，大三上下學期各列1學分。"
+        },
+        {
+          "name": "工程數學(機率與統計)",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜3年級下｜工程數學(機率與統計)｜3學分"
+        },
+        {
+          "name": "電路板基礎工程",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜3年級下｜電路板基礎工程｜3學分"
+        },
+        {
+          "name": "數值方法",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "3",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜3年級下｜數值方法｜3學分"
+        },
+        {
+          "name": "光電實驗",
+          "credits": 1,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 2,
+          "raw": "綠能照明領域｜4年級上｜光電實驗｜1學分"
+        },
+        {
+          "name": "量子物理",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 2,
+          "raw": "綠能照明領域｜4年級上｜量子物理｜3學分"
+        },
+        {
+          "name": "光學",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 2,
+          "raw": "綠能照明領域｜4年級上｜光學｜3學分"
+        },
+        {
+          "name": "元件量測與可靠性",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 2,
+          "raw": "綠能照明領域｜4年級上｜元件量測與可靠性｜3學分"
+        },
+        {
+          "name": "基礎群論",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜4年級下｜基礎群論｜3學分"
+        },
+        {
+          "name": "材料分析",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜4年級下｜材料分析｜3學分"
+        },
+        {
+          "name": "鐳射物理",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜4年級下｜鐳射物理｜3學分"
+        },
+        {
+          "name": "醫療電子臨床導入",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "4",
+          "semester": "上",
+          "page": 2,
+          "raw": "綠能照明領域｜4年級上｜醫療電子臨床導入｜3學分"
+        },
+        {
+          "name": "太陽能晶片與系統專題",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜4年級下｜太陽能晶片與系統專題｜3學分"
+        },
+        {
+          "name": "半導體製造科技",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜4年級下｜半導體製造科技｜3學分"
+        },
+        {
+          "name": "半導體元件製造與發展實務",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜4年級下｜半導體元件製造與發展實務｜3學分"
+        },
+        {
+          "name": "半導體元件物理及特性",
+          "credits": 3,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜4年級下｜半導體元件物理及特性｜3學分"
+        },
+        {
+          "name": "專案實習",
+          "credits": 4,
+          "requirement": "elective",
+          "category": "綠能照明領域",
+          "grade_year": "4",
+          "semester": "下",
+          "page": 2,
+          "raw": "綠能照明領域｜4年級下｜專案實習｜4學分"
+        }
+      ],
+      "requirements": [
+        {
+          "kind": "graduation_credits",
+          "credits": 129,
+          "description": "畢業學分129學分。",
+          "threshold_value": null,
+          "page": 2
+        },
+        {
+          "kind": "general_education_credits",
+          "credits": 29,
+          "description": "通識29學分，含英文領域、核心、多元課程，依通識中心修課規定。",
+          "threshold_value": null,
+          "page": 2
+        },
+        {
+          "kind": "physical_education",
+          "credits": 0,
+          "description": "大一、大二體育必修0學分。",
+          "threshold_value": null,
+          "page": 2
+        },
+        {
+          "kind": "sprout_campus",
+          "credits": 0,
+          "description": "深耕學園必修0學分，依學務處深耕學園說明。",
+          "threshold_value": null,
+          "page": 2
+        },
+        {
+          "kind": "english",
+          "credits": null,
+          "description": "須通過學校英文畢業門檻，詳語文中心規定。",
+          "threshold_value": "依語文中心規定",
+          "page": 2
+        },
+        {
+          "kind": "cross_department_equivalence",
+          "credits": null,
+          "description": "選修電機系計算機組織或資料結構，可採認為電子系四大專業領域選修學分。",
+          "threshold_value": null,
+          "page": 2
+        },
+        {
+          "kind": "track_choice",
+          "credits": null,
+          "description": "常規學制與暑期學制二擇一。",
+          "threshold_value": "二擇一",
+          "page": 2
+        },
+        {
+          "kind": "prerequisite",
+          "credits": null,
+          "description": "大二工程數學(微分方程)的先修課程為大一微積分(2)，須達60分。",
+          "threshold_value": "60分",
+          "page": 3
+        },
+        {
+          "kind": "prerequisite",
+          "credits": null,
+          "description": "大二數位系統設計的先修課程為大一邏輯設計，須達60分。",
+          "threshold_value": "60分",
+          "page": 3
+        },
+        {
+          "kind": "required_credits",
+          "credits": 69,
+          "description": "常規學制必修69學分。",
+          "threshold_value": null,
+          "page": 2
+        },
+        {
+          "kind": "elective_credits",
+          "credits": 31,
+          "description": "常規學制選修31學分。",
+          "threshold_value": null,
+          "page": 2
+        },
+        {
+          "kind": "department_elective_minimum",
+          "credits": 24,
+          "description": "常規學制：系選修至少24學分。",
+          "threshold_value": null,
+          "page": 2
+        },
+        {
+          "kind": "major_field_distribution",
+          "credits": 9,
+          "description": "常規學制：四大領域選二，每領域至少9學分，並須通過一門選修實驗課。",
+          "threshold_value": "四選二，各至少9學分，另須通過一門選修實驗課",
+          "page": 2
+        },
+        {
+          "kind": "other_department_elective_limit",
+          "credits": 7,
+          "description": "常規學制：他系選修至多採認7學分，排除通識、體育及全民國防教育軍事訓練選修。院共構選修列入他系選修。",
+          "threshold_value": null,
+          "page": 2
+        },
+        {
+          "kind": "industry_training_elective_limit",
+          "credits": 6,
+          "description": "常規學制：企業實習(1)(2)最多認列選修6學分。",
+          "threshold_value": null,
+          "page": 3
+        },
+        {
+          "kind": "summer_elective_equivalence",
+          "credits": null,
+          "description": "暑期學程學分可採計為常規學制專業領域選修學分，創意生醫感測電子實驗可採認為一門選修實驗課。",
+          "threshold_value": null,
+          "page": 3
+        },
+        {
+          "kind": "overseas_study_prerequisite",
+          "credits": null,
+          "description": "學生須完成海外交換學習並歸國後，始可選修海外研習。",
+          "threshold_value": null,
+          "page": 3
+        }
+      ]
+    },
+    {
+      "program_name": "大學部（暑期學制）",
+      "graduation_credits": 129,
+      "required_credits": 68,
+      "elective_credits": 32,
+      "general_education_credits": 29,
+      "notes": "共用科目表見常規學制；本列收錄暑期學制專有門檻。",
+      "courses": [],
+      "requirements": [
+        {
+          "kind": "graduation_credits",
+          "credits": 129,
+          "description": "畢業學分129學分。",
+          "threshold_value": null,
+          "page": 2
+        },
+        {
+          "kind": "general_education_credits",
+          "credits": 29,
+          "description": "通識29學分，含英文領域、核心、多元課程，依通識中心修課規定。",
+          "threshold_value": null,
+          "page": 2
+        },
+        {
+          "kind": "physical_education",
+          "credits": 0,
+          "description": "大一、大二體育必修0學分。",
+          "threshold_value": null,
+          "page": 2
+        },
+        {
+          "kind": "sprout_campus",
+          "credits": 0,
+          "description": "深耕學園必修0學分，依學務處深耕學園說明。",
+          "threshold_value": null,
+          "page": 2
+        },
+        {
+          "kind": "english",
+          "credits": null,
+          "description": "須通過學校英文畢業門檻，詳語文中心規定。",
+          "threshold_value": "依語文中心規定",
+          "page": 2
+        },
+        {
+          "kind": "cross_department_equivalence",
+          "credits": null,
+          "description": "選修電機系計算機組織或資料結構，可採認為電子系四大專業領域選修學分。",
+          "threshold_value": null,
+          "page": 2
+        },
+        {
+          "kind": "track_choice",
+          "credits": null,
+          "description": "常規學制與暑期學制二擇一。",
+          "threshold_value": "二擇一",
+          "page": 2
+        },
+        {
+          "kind": "prerequisite",
+          "credits": null,
+          "description": "大二工程數學(微分方程)的先修課程為大一微積分(2)，須達60分。",
+          "threshold_value": "60分",
+          "page": 3
+        },
+        {
+          "kind": "prerequisite",
+          "credits": null,
+          "description": "大二數位系統設計的先修課程為大一邏輯設計，須達60分。",
+          "threshold_value": "60分",
+          "page": 3
+        },
+        {
+          "kind": "required_credits",
+          "credits": 68,
+          "description": "暑期學制必修68學分。",
+          "threshold_value": null,
+          "page": 3
+        },
+        {
+          "kind": "elective_credits",
+          "credits": 32,
+          "description": "暑期學制選修32學分。",
+          "threshold_value": null,
+          "page": 3
+        },
+        {
+          "kind": "department_elective_minimum",
+          "credits": 10,
+          "description": "暑期學制：系定專業選修至少10學分。",
+          "threshold_value": null,
+          "page": 3
+        },
+        {
+          "kind": "major_field_distribution",
+          "credits": 9,
+          "description": "暑期學制：至少涵蓋四大領域之一，該領域系選修暨電子智慧學程至少9學分，並須通過一門選修實驗課。",
+          "threshold_value": "四選一，該領域至少9學分，另須通過一門選修實驗課",
+          "page": 3
+        },
+        {
+          "kind": "e_wise_credits",
+          "credits": 15,
+          "description": "暑期學制：電子智慧學程至少15學分。",
+          "threshold_value": null,
+          "page": 3
+        },
+        {
+          "kind": "other_department_elective_limit",
+          "credits": 7,
+          "description": "暑期學制：自由學分至多7學分，他系選修至多採認7學分，排除通識、體育及全民國防教育軍事訓練選修。",
+          "threshold_value": null,
+          "page": 3
+        },
+        {
+          "kind": "seminar_replacement",
+          "credits": null,
+          "description": "暑期學制：抵免專題研究(2)須取得跨領域實務專題學分，再取得嵌入式系統設計與實作與類比積體電路實作二擇一學分。",
+          "threshold_value": "跨領域實務專題＋嵌入式系統設計與實作／類比積體電路實作二擇一",
+          "page": 3
+        },
+        {
+          "kind": "elective_lab_equivalence",
+          "credits": null,
+          "description": "創意生醫感測電子實驗可採認為一門選修實驗課。",
+          "threshold_value": null,
+          "page": 3
+        },
+        {
+          "kind": "incomplete_summer_credit_equivalence",
+          "credits": null,
+          "description": "未完成暑期學程者，其暑期學程學分可列為常規學制專業領域選修學分，含選修實驗課。",
+          "threshold_value": null,
+          "page": 3
+        }
+      ]
+    }
+  ]
+}

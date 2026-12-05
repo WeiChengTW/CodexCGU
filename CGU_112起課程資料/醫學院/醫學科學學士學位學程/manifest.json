@@ -1,0 +1,17 @@
+[
+  {
+    "department": "醫學科學學士學位學程",
+    "college": "醫學院",
+    "label": "醫學科學學士學位學程",
+    "source": "start",
+    "depth": 0,
+    "requested_url": "https://www.cgu.edu.tw/Uploads/upload/170a1b4f-22bc-4d52-83bc-0d2e0c357ed4.pdf",
+    "final_url": "https://www.cgu.edu.tw/Uploads/upload/170a1b4f-22bc-4d52-83bc-0d2e0c357ed4.pdf",
+    "status": 200,
+    "ok": true,
+    "content_type": "application/pdf",
+    "content_length": 282024,
+    "saved_path": "長庚科系_爬取結果\\醫學院\\醫學科學學士學位學程\\醫學科學學士學位學程_1f778697bf5c.pdf",
+    "error": ""
+  }
+]

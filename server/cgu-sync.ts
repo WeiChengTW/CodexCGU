@@ -80,7 +80,10 @@ function saveImport(id: string, records: CourseRecord[], profile: StudentProfile
       CREATE TABLE IF NOT EXISTS imported_courses (
         import_id TEXT NOT NULL REFERENCES student_imports(id), row_index INTEGER NOT NULL,
         term TEXT NOT NULL, course_name TEXT NOT NULL, credits REAL NOT NULL,
-        grade TEXT NOT NULL, PRIMARY KEY (import_id, row_index)
+        grade TEXT NOT NULL, section_id TEXT NOT NULL DEFAULT '', code TEXT NOT NULL DEFAULT '',
+        provider TEXT NOT NULL DEFAULT '', instructor TEXT NOT NULL DEFAULT '',
+        class_time TEXT NOT NULL DEFAULT '', enrollment_status TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (import_id, row_index)
       );
     `)
     db.exec('BEGIN IMMEDIATE')
@@ -167,6 +170,7 @@ export function createSyncMiddleware() {
           if (await readHistory(tab)) {
             const history = await collectHistory(tab, (term, index, total) => {
               session.state = { ...session.state, message: `正在讀取 ${term} 學期（${index}/${total}）…` }
+              console.info(`[iCGU] 正在讀取第 ${index}/${total} 個學期。`)
             })
             if (active !== session) return
             const records = history.flatMap(({ term, rows }) => {
@@ -179,6 +183,7 @@ export function createSyncMiddleware() {
             ])).values()]
             saveImport(session.id, uniqueRecords, null)
             session.state = { status: 'complete', message: `已讀取 ${history.length} 個學期，共匯入 ${uniqueRecords.length} 筆修課紀錄。`, records: uniqueRecords, profile: null }
+            console.info(`[iCGU] ${session.state.message}`)
             return
           }
         }
@@ -187,7 +192,10 @@ export function createSyncMiddleware() {
       if (active === session) session.state = { ...idle, status: 'error', message: '在校方視窗完成登入後，請確認修課紀錄表已載入，再試一次。' }
     } catch (error) {
       const message = error instanceof HistoryError ? error.message : '無法完成修課同步。請確認 Chrome 仍開啟且 iCGU 可連線，再試一次。'
-      if (active === session) session.state = { ...idle, status: 'error', message }
+      if (active === session) {
+        session.state = { ...idle, status: 'error', message }
+        console.warn(`[iCGU] ${message}`)
+      }
     } finally {
       await close(session)
     }

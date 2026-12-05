@@ -1,25 +1,29 @@
 // ==UserScript==
 // @name         CGU 選課輔助覆蓋層
 // @namespace    https://github.com/WeiChengTW/CoedxCGU
-// @version      0.3.0
+// @version      0.4.0
 // @description  在長庚課程預選頁顯示志願課表、衝堂、畢業進度和 Dcard 搜尋連結
 // @author       WeiChengTW
 // @match        https://catalog.cgu.edu.tw/*
 // @match        https://i.cgu.edu.tw/*
 // @run-at       document-idle
 // @noframes
-// @grant        none
-// @updateURL    https://raw.githubusercontent.com/WeiChengTW/CoedxCGU/main/tampermonkey/cgu-course-overlay.user.js
-// @downloadURL  https://raw.githubusercontent.com/WeiChengTW/CoedxCGU/main/tampermonkey/cgu-course-overlay.user.js
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @grant        GM_addValueChangeListener
+// @updateURL    https://raw.githubusercontent.com/WeiChengTW/CodexCGU/main/tampermonkey/cgu-course-overlay.user.js
+// @downloadURL  https://raw.githubusercontent.com/WeiChengTW/CodexCGU/main/tampermonkey/cgu-course-overlay.user.js
 // ==/UserScript==
 
 (function () {
   "use strict";
 
-  const DATA_URL = "https://raw.githubusercontent.com/WeiChengTW/CoedxCGU/main/tampermonkey/data/rules.json";
+  const DATA_URL = "https://raw.githubusercontent.com/WeiChengTW/CodexCGU/main/tampermonkey/data/rules.json";
   const CATALOG_API = "https://catalog.cgu.edu.tw/IsService/api/";
   const STORAGE_KEY = "cgu-course-overlay-v1";
   const RULES_CACHE = "cgu-course-overlay-rules-v1";
+  const TRANSCRIPT_KEY = "cgu-course-overlay-transcript-v1";
   const PERIOD_START = ["", "08:10", "09:10", "10:10", "11:10", "13:10", "14:10", "15:10", "16:10", "17:10", "18:10", "19:10", "20:10", "21:10"];
   const PERIOD_END = ["", "09:00", "10:00", "11:00", "12:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"];
   const DAYS = ["一", "二", "三", "四", "五", "六", "日"];
@@ -34,16 +38,24 @@
     multi_computing: "多元・運算思維",
     cross_domain: "多元・跨域學習與實踐",
   };
-  const CREDIT_FIELDS = { total: "總學分", required: "系必修", elective: "系選修", general: "通識總學分" };
+  const CREDIT_FIELDS = { total: "總學分", required: "系必修", elective: "選修", general: "通識總學分" };
   const DASHBOARD_ID = "cgu-overlay-panel";
   const COURSE_PATH = /^\/course\/?$/i;
   const BOOKING_PATH = /^\/booking\/?$/i;
+  const GRADE_PATH = /^\/stugrade\/?$/i;
   const isBooking = () => BOOKING_PATH.test(location.pathname);
-  const isSupportedPage = () => isBooking() || COURSE_PATH.test(location.pathname);
+  const isGrade = () => GRADE_PATH.test(location.pathname);
+  const isSupportedPage = () => isGrade() || isBooking() || COURSE_PATH.test(location.pathname);
   const schedule = globalThis.CGUCourseSchedule;
   const graduation = globalThis.CGUGraduation;
+  const transcriptReader = globalThis.CGUTranscript;
 
   let profileData = { departmentId: "", entryYear: "", programName: "", records: {} };
+  let transcript = null;
+  let transcriptAnalysis;
+  let courseAdvice;
+  let importInProgress = false;
+  let transcriptNotice = "";
   const state = {
     rules: null,
     rulesError: "",
@@ -89,7 +101,36 @@
   }
 
   function currentProfile() {
-    return { ...profileData, ...profileData.records[profileKey()] };
+    const profile = { ...profileData, ...profileData.records[profileKey()] };
+    if (!transcript || !cohortReady() || transcript.cohort !== profileKey()) return profile;
+    const keys = { rules: state.rules, transcript, cohort: profileKey(), allocations: profile.domainAllocations, track: profile.trackName };
+    if (Object.entries(keys).some(([key, value]) => transcriptAnalysis?.[key] !== value)) {
+      transcriptAnalysis = { ...keys, result: graduation.analyzeTranscript(state.rules, profile, transcript) };
+    }
+    const { completed, completedCourses, completedLowerBounds, specialization } = transcriptAnalysis.result;
+    return { ...profile, completed: { ...profile.completed, ...Object.fromEntries(
+      Object.entries(completed).filter(([, value]) => value != null)
+    ) }, completedCourses, completedLowerBounds, transcriptSpecialization: specialization, analysis: transcriptAnalysis.result };
+  }
+
+  function readSavedTranscript() {
+    try {
+      const value = typeof GM_getValue === "function"
+        ? GM_getValue(TRANSCRIPT_KEY, null)
+        : JSON.parse(sessionStorage.getItem(TRANSCRIPT_KEY) || "null");
+      transcript = Array.isArray(value?.rows) ? value : null;
+    } catch (_) {
+      transcript = null;
+    }
+  }
+
+  function saveTranscript(value) {
+    if (typeof GM_setValue === "function") {
+      if (value) GM_setValue(TRANSCRIPT_KEY, value);
+      else GM_deleteValue(TRANSCRIPT_KEY);
+    } else if (value) sessionStorage.setItem(TRANSCRIPT_KEY, JSON.stringify(value));
+    else sessionStorage.removeItem(TRANSCRIPT_KEY);
+    transcript = value;
   }
 
   function saveProgress(field, key, value) {
@@ -183,6 +224,9 @@
       #cgu-overlay-panel .cgu-rule select { width: max-content; }
       #cgu-overlay-panel input[type=file] { display: block; max-width: 100%; margin-top: 4px; font-size: 12px; }
       #cgu-overlay-panel .cgu-fields label { min-width: 0; }
+      #cgu-overlay-panel .cgu-transcript-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+      #cgu-overlay-panel .cgu-transcript { display: grid; gap: 4px; }
+      #cgu-overlay-panel input[readonly] { background: #f5efe6; }
       .cgu-overlay-actions { white-space: nowrap; }
       .cgu-overlay-actions > * { margin-right: 3px; padding: 2px 5px; border: 1px solid #b99c70; border-radius: 4px; color: #5b2b86; background: #fff8ec; font: 600 11px/1.6 system-ui, sans-serif; cursor: pointer; }
       .cgu-overlay-actions > button:disabled { cursor: default; opacity: .75; }
@@ -194,6 +238,8 @@
       .cgu-course-table :is(.cgu-course-name, .cgu-department) { min-width: 82px; white-space: normal; word-break: normal; }
       .cgu-course-table tr.cgu-overlap > td { background: #fbe8e7; }
       .cgu-course-table .cgu-row-conflict { display: inline-block; margin-left: 4px; padding: 0 4px; border-radius: 4px; background: #b92f35; color: white; font-weight: 600; font-size: 10px; white-space: nowrap; }
+      .cgu-course-table .cgu-row-advice { display: inline-block; margin: 2px 0 0 4px; padding: 0 4px; border-radius: 4px; background: #eee9e4; color: #5a4b3d; font-size: 10px; white-space: nowrap; }
+      .cgu-course-table .cgu-row-advice.cgu-recommended { background: #eee3f5; color: #521b73; }
       @media (max-width: 1000px) {
         .cgu-layout { grid-template-columns: minmax(0, 1fr); }
         #cgu-overlay-panel { grid-column: 1; grid-row: auto; margin-bottom: 12px; }
@@ -229,6 +275,15 @@
       panel.parentElement?.classList.remove("cgu-layout", "cgu-hidden");
       layout.append(toggle, panel);
     }
+    layout.classList.toggle("cgu-hidden", !state.open);
+  }
+
+  function mountGradePanel() {
+    const layout = document.querySelector("main #tab0 table")?.closest(".container");
+    if (!layout || panel.parentElement === layout) return;
+    panel.parentElement?.classList.remove("cgu-layout", "cgu-hidden");
+    layout.classList.add("cgu-layout");
+    layout.append(toggle, panel);
     layout.classList.toggle("cgu-hidden", !state.open);
   }
 
@@ -290,7 +345,8 @@
       code: get("code"),
       departmentName: get("departmentName"),
       credits: amount(get("credits")),
-      courseType: cell("credits")?.querySelector(".bg-danger") ? "required" : "elective",
+      courseType: cell("credits")?.querySelector(".bg-danger") ? "required"
+        : cell("credits")?.querySelector(".bg-info") ? "elective" : "",
       slots: parseWallTimeSlots(timeText),
     };
   }
@@ -377,6 +433,42 @@
 
   const rowData = new WeakMap();
 
+  function markAdvice(entries) {
+    const recommended = new Map();
+    for (const entry of entries) {
+      const { data, conflict, assessment } = entry;
+      if (conflict) continue;
+      if (assessment?.status !== "recommended") continue;
+      if (!assessment.recommendationKey || !assessment.fit) continue;
+      const group = `${data.term}:${assessment.recommendationKey}`;
+      const current = recommended.get(group);
+      if (!current || assessment.fit.distance < current.assessment.fit.distance ||
+          (assessment.fit.distance === current.assessment.fit.distance && assessment.fit.meets && !current.assessment.fit.meets)) {
+        recommended.set(group, entry);
+      }
+    }
+    const winners = new Set(recommended.values());
+    for (const entry of entries) {
+      const { assessment, title } = entry;
+      const label = winners.has(entry) ? "推薦補缺" : assessment?.status === "fulfilled" ? "此類已達標・無須補修"
+        : assessment?.status === "completed" ? "已修過" : "";
+      let badge = title?.querySelector(".cgu-row-advice");
+      if (!label) {
+        badge?.remove();
+        continue;
+      }
+      if (!badge && title) {
+        badge = el("span", "cgu-row-advice");
+        title.append(badge);
+      }
+      if (badge) {
+        if (badge.textContent !== label) badge.textContent = label;
+        badge.classList.toggle("cgu-recommended", winners.has(entry));
+        badge.title = assessment.reason;
+      }
+    }
+  }
+
   function scanRows(table, official = false) {
     const header = table?.tHead?.rows[0];
     if (!header) return "";
@@ -389,6 +481,8 @@
     if (!header.querySelector(".cgu-overlay-actions")) {
       header.append(el("th", "cgu-overlay-actions", "排課／評價"));
     }
+    const adviceRows = [];
+    const chosen = new Set(coursesInTerm().map(courseKey));
     let resultsTerm = "";
     for (const body of table.tBodies) for (const row of body.rows) {
       const data = readRow(row, columns);
@@ -434,14 +528,20 @@
         badge.title = conflicting.map((course) => course.name).join("、");
         badge.setAttribute("aria-label", `與 ${badge.title} 衝堂`);
       } else badge?.remove();
+      if (!official) {
+        const advice = courseAdvice && data.term === state.term && data.courseType === "elective"
+          ? graduation.assessCandidate(state.rules, courseAdvice.profile, data, data.term, courseAdvice.result) : null;
+        adviceRows.push({ data, title, assessment: advice, conflict: conflicting.length > 0 || chosen.has(key) });
+      }
     }
+    if (!official) markAdvice(adviceRows);
     return resultsTerm;
   }
 
-  function refresh() {
-    persist();
-    updatePage();
+  function refresh(save = true) {
+    if (save) persist();
     renderPanel();
+    updatePage();
   }
 
   function updatePage() {
@@ -453,8 +553,17 @@
       frameDocument = null;
       return;
     }
+    if (isGrade()) {
+      courseAdvice = null;
+      mountGradePanel();
+      return;
+    }
     if (isBooking()) {
-      if (updateBooking()) renderPanel();
+      if (updateBooking()) {
+        renderPanel();
+        const child = frameDocument?.getElementById("tb1");
+        if (child) scanRows(child);
+      }
       return;
     }
     state.booked.clear();
@@ -469,6 +578,7 @@
     if (term !== state.term) {
       state.term = term;
       renderPanel();
+      scanRows(table);
     }
   }
 
@@ -663,6 +773,13 @@
     if (field !== "programName") profileData.programName = "";
     const programs = getPrograms();
     if (programs.length === 1) profileData.programName = programs[0].programName;
+    if (transcript && !transcript.cohort && cohortReady()) {
+      try {
+        saveTranscript({ ...transcript, cohort: profileKey() });
+      } catch (_) {
+        transcriptNotice = "瀏覽器無法更新匯入紀錄。";
+      }
+    }
     refresh();
     panel.querySelector(`select[data-cohort="${field}"]`)?.focus();
   }
@@ -671,6 +788,11 @@
     return state.rules.programs.filter((program) => (
       String(program.departmentId) === profileData.departmentId && String(program.entryYear) === profileData.entryYear
     ));
+  }
+
+  function cohortReady() {
+    return graduation && state.rules && profileData.departmentId && profileData.entryYear &&
+      (getPrograms().length <= 1 || profileData.programName);
   }
 
   function renderProfile(profile) {
@@ -692,21 +814,27 @@
     }
     details.append(fields);
     if (!profile.departmentId || !profile.entryYear) return details;
-    details.append(el("p", "cgu-muted", "依成績單填寫已取得並採認的學分。已知沒有學分的項目可填 0。"));
+    details.append(el("p", "cgu-muted", profile.analysis
+      ? "已對應的學分來自成績查詢。待確認欄位可依校方採認結果補填。"
+      : "可匯入成績查詢的實得學分，或依校方採認結果填寫。"));
     const form = el("form");
     const basic = el("div", "cgu-fields");
     const domains = el("div", "cgu-fields");
-    for (const [key, name] of Object.entries({ ...CREDIT_FIELDS, ...DOMAIN_FIELDS })) {
+    const credits = { ...CREDIT_FIELDS };
+    const program = getPrograms().find((item) => item.programName === profile.programName);
+    if (program?.rules?.some((rule) => rule.key === "department_elective_minimum")) credits.department_elective = "系內選修";
+    for (const [key, name] of Object.entries({ ...credits, ...DOMAIN_FIELDS })) {
       const input = el("input");
       input.type = "number";
       input.min = "0";
       input.step = "any";
       input.name = key;
       input.value = profile.completed?.[key] ?? "";
+      input.readOnly = profile.analysis?.completed[key] != null;
       input.setAttribute("aria-label", `已修${name}`);
       const label = el("label", "", `已修${name}`);
       label.append(input);
-      (key in CREDIT_FIELDS ? basic : domains).append(label);
+      (key in credits ? basic : domains).append(label);
     }
     form.append(basic, domains);
     const submit = el("button", "", "儲存已修學分");
@@ -715,7 +843,9 @@
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const record = profileData.records[profileKey()] ??= { completed: {}, confirmations: {} };
-      record.completed = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, amount(value)]));
+      record.completed = { ...record.completed, ...Object.fromEntries([...new FormData(form)]
+        .filter(([key]) => profile.analysis?.completed[key] == null)
+        .map(([key, value]) => [key, amount(value)])) };
       refresh();
       panel.querySelector("form button[type=submit]")?.focus();
     });
@@ -725,7 +855,116 @@
 
   const statusLabels = { unknown: "待確認", met: "達成", missing: "未達成" };
   const formatNumber = new Intl.NumberFormat("zh-TW", { maximumFractionDigits: 2 }).format;
-  const SOURCE_ROOT = "https://github.com/WeiChengTW/CoedxCGU/blob/main/CGU_112%E8%B5%B7%E8%AA%B2%E7%A8%8B%E8%B3%87%E6%96%99/";
+  const SOURCE_ROOT = "https://github.com/WeiChengTW/CodexCGU/blob/main/CGU_112%E8%B5%B7%E8%AA%B2%E7%A8%8B%E8%B3%87%E6%96%99/";
+
+  function announce(message) {
+    transcriptNotice = message;
+    refresh(false);
+  }
+
+  function importTranscript() {
+    if (importInProgress) return;
+    const data = transcriptReader.readPage(document);
+    if (!data) {
+      announce("尚未讀到成績。請登入成績查詢並等待表格載入。");
+      return;
+    }
+    try {
+      saveTranscript(cohortReady() ? { ...data, cohort: profileKey() } : data);
+      announce(`已讀取 ${data.rows.length} 筆成績或抵免紀錄。`);
+    } catch (_) {
+      announce("瀏覽器無法儲存匯入的成績。");
+    }
+  }
+
+  async function lookupTranscriptProviders(profile) {
+    if (importInProgress || !transcript || !profile.analysis) return;
+    const indexes = new Set(profile.analysis.unresolved
+      .filter((item) => ["ambiguous_course", "course_not_found", "unconfirmed_category"].includes(item.code) && item.rowIndex != null)
+      .map((item) => item.rowIndex));
+    if (!indexes.size) return;
+    const source = transcript;
+    importInProgress = true;
+    announce("正在以修課學期和科目代號查對應的開課單位…");
+    let message = "";
+    try {
+      const enriched = await transcriptReader.enrichProviders(source, CATALOG_API, fetchPublicJson, indexes);
+      if (transcript === source) {
+        saveTranscript(enriched);
+        const matched = enriched.rows.filter((row, index) => !source.rows[index].departmentName && row.departmentName).length;
+        message = matched ? `已查核 ${matched} 筆開課單位。` : "課程目錄沒有找到可確認的開課單位。";
+      }
+    } catch (_) {
+      message = "目前無法查核開課單位。";
+    } finally {
+      importInProgress = false;
+      announce(message);
+    }
+  }
+
+  function renderTranscript(profile) {
+    const section = el("section", "cgu-section cgu-transcript");
+    section.append(heading("成績查詢與實得學分", transcript?.importedAt ? new Date(transcript.importedAt).toLocaleDateString("zh-TW") : ""));
+    const actions = el("div", "cgu-transcript-actions");
+    if (isGrade()) actions.append(button("匯入本頁成績", "", importTranscript));
+    else {
+      const link = el("a", "", transcript ? "開啟成績查詢並更新 ↗" : "開啟成績查詢以匯入 ↗");
+      link.href = new URL("/stugrade", location.origin);
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      actions.append(link);
+    }
+    if (transcript) actions.append(button("清除匯入紀錄", "", () => {
+      try {
+        saveTranscript(null);
+        announce("已清除匯入紀錄。");
+      } catch (_) {
+        announce("瀏覽器無法清除匯入紀錄。");
+      }
+    }));
+    section.append(actions);
+    if (!transcript && isGrade()) section.append(el("p", "cgu-muted", "只在此瀏覽器保存課名、學期與實得學分等計算所需資料。"));
+    if (transcript) {
+      section.append(el("p", "", `成績表實得學分加總 ${formatNumber(transcript.reportedCredits)} 學分`));
+      if (cohortReady() && !profile?.analysis && transcript.cohort !== profileKey()) {
+        section.append(button("將匯入成績套用到目前系所與入學年", "", () => {
+          try {
+            saveTranscript({ ...transcript, cohort: profileKey() });
+            announce("已套用匯入成績。");
+          } catch (_) {
+            announce("瀏覽器無法更新匯入紀錄。");
+          }
+        }));
+      }
+      if (transcript.skipped) section.append(el("p", "cgu-muted", `有 ${transcript.skipped} 筆表格欄位無法辨識。`));
+    }
+    if (transcriptNotice) {
+      const notice = el("p", "cgu-muted", transcriptNotice);
+      notice.setAttribute("role", "status");
+      section.append(notice);
+    }
+    const analysis = profile?.analysis;
+    if (!analysis || !profile.departmentId || !profile.entryYear) return section;
+    const counted = analysis.coverage.countedCount;
+    section.append(el("p", "cgu-muted", `已比對 ${counted} 筆採認紀錄。`));
+    if (analysis.unresolved.length) {
+      const details = rememberDetails("unresolved", `待確認的科目或規則（${analysis.unresolved.length} 項）`);
+      const list = el("ul", "cgu-list");
+      for (const item of analysis.unresolved) {
+        const label = [item.term, item.courseCode, item.name].filter(Boolean).join(" ");
+        list.append(el("li", "", [label, item.message].filter(Boolean).join(" · ")));
+      }
+      if (analysis.unresolved.some((item) => ["ambiguous_course", "course_not_found", "unconfirmed_category"].includes(item.code) &&
+          item.rowIndex != null && !transcript.rows[item.rowIndex]?.departmentName && !transcript.rows[item.rowIndex]?.kind)) {
+        const lookup = button("查開課單位", "", () => lookupTranscriptProviders(profile));
+        lookup.disabled = importInProgress;
+        details.append(lookup, el("p", "cgu-muted", "向校方公開目錄查詢科目代號與修課學期。"));
+      }
+      details.append(list);
+      section.append(details);
+    }
+    return section;
+  }
 
   function sourceLink(path) {
     const relativePath = text(path).replace(/^CGU_112起課程資料\//, "");
@@ -745,25 +984,27 @@
   }
 
   function progressLine(rule) {
-    const { label, target, earned, projected, missing, status, unit = "學分" } = rule;
+    const { label, target, earned, completedLowerBound, projected, missing, status, unit = "學分" } = rule;
+    const shownEarned = earned ?? completedLowerBound;
     const line = el("div", "cgu-progress");
     line.append(el("span", "", label));
     const bar = el("span", "cgu-bar");
     bar.setAttribute("aria-hidden", "true");
-    if (target > 0 && earned != null) {
+    if (target > 0 && shownEarned != null) {
       const preview = el("span");
-      const shown = Math.min(target, Math.max(earned, projected ?? 0));
+      const shown = Math.min(target, Math.max(shownEarned, projected ?? 0));
       preview.style.width = `${shown / target * 100}%`;
       const actual = el("i");
-      actual.style.width = `${shown > 0 ? Math.min(100, earned / shown * 100) : 0}%`;
+      actual.style.width = `${shown > 0 ? Math.min(100, shownEarned / shown * 100) : 0}%`;
       preview.append(actual);
       bar.append(preview);
     }
     line.append(bar);
-    const statusText = status === "met" ? "✓ 達成" : status === "missing" && missing != null
+    const excess = shownEarned != null && target != null ? Number((shownEarned - target).toFixed(6)) : 0;
+    const statusText = status === "met" ? (excess > 0 ? `${earned == null ? "至少" : ""}超過 ${formatNumber(excess)} ${unit}` : "✓ 達成") : status === "missing" && missing != null
       ? `缺 ${formatNumber(missing)} ${unit}` : "待確認";
     const outcome = el("span", `cgu-status cgu-${status}`, statusText);
-    if (target != null) outcome.title = `已修 ${earned == null ? "待填" : formatNumber(earned)} / 要求 ${formatNumber(target)} ${unit}`;
+    if (target != null) outcome.append(el("small", "", ` ｜${shownEarned == null ? "待確認" : `${earned == null ? "至少 " : ""}${formatNumber(shownEarned)}`} / ${formatNumber(target)} ${unit}`));
     if (projected != null && projected > (earned ?? 0)) {
       const preview = rule.projectedMissing == null ? formatNumber(projected) :
         rule.projectedMissing === 0 ? "預計達成" : `暫選後缺 ${formatNumber(rule.projectedMissing)}`;
@@ -771,6 +1012,55 @@
     }
     line.append(outcome);
     return line;
+  }
+
+  function renderSpecialization(info, profile) {
+    if (!info?.domains?.length) return null;
+    const details = rememberDetails("specialization", "系內專業選修領域");
+    if (info.description) details.append(el("p", "cgu-muted", info.description));
+    const tracks = info.tracks || (info.trackRequired || info.gate?.key === "major_track_course_count" ? ["化學工程組", "材料工程組"] : []);
+    if (tracks.length) {
+      const options = tracks.map((track) => {
+        const value = typeof track === "string" ? track : track.name;
+        return [value, value];
+      });
+      details.append(selectField("專業選修組別", options, profile.trackName, (value) => {
+        const record = profileData.records[profileKey()] ??= { completed: {}, confirmations: {} };
+        record.trackName = value;
+        refresh();
+      }));
+    }
+    if (info.gate) details.append(progressLine(info.gate));
+    if (info.gate?.requiredCourse) details.append(el("p", "cgu-muted",
+      `組別指定科目：${info.gate.requiredCourse}・${statusLabels[info.gate.requiredCourseStatus] || "待確認"}`));
+    const list = el("ul", "cgu-list");
+    for (const rule of info.domains) {
+      if (rule.target != null) {
+        const line = progressLine(rule);
+        if (rule.coverage === "missing") line.title = "資料庫暫缺此領域的課程分類資料。";
+        details.append(line);
+      } else {
+        const credits = rule.earned ?? rule.completedLowerBound;
+        const value = credits == null ? "待確認" : `${rule.earned == null ? "至少 " : ""}${formatNumber(credits)} ${rule.unit || "學分"}`;
+        list.append(el("li", "", `${rule.label} ・${value}`));
+      }
+    }
+    if (list.children.length) details.append(list);
+    for (const allocation of info.allocations || []) {
+      const options = (allocation.domains || []).map((domain) => {
+        const key = typeof domain === "string" ? domain : domain.key;
+        return [key, info.domains.find((item) => item.key === key)?.label || domain.label || key];
+      });
+      if (!allocation.id || options.length < 2) continue;
+      const label = typeof allocation.course === "string" ? allocation.course : allocation.course?.name || "同屬多領域的課程";
+      details.append(selectField(label, options, profile.domainAllocations?.[allocation.id], (value) => {
+        const record = profileData.records[profileKey()] ??= { completed: {}, confirmations: {} };
+        record.domainAllocations = { ...record.domainAllocations, [allocation.id]: value };
+        refresh();
+      }, "選擇採認領域"));
+    }
+    for (const source of info.sources || []) appendSource(details, source);
+    return details;
   }
 
   function renderManual(rules) {
@@ -827,9 +1117,21 @@
   }
 
   function renderRecommendations(result) {
-    const recommendations = result.recommendations || [];
+    const gates = new Set();
+    const recommendations = (result.recommendations || []).filter((item) => {
+      const key = item.gapKey || item.category;
+      if (gates.has(key)) return false;
+      gates.add(key);
+      return true;
+    });
     const programs = result.studyPrograms || [];
     const section = el("section", "cgu-section");
+    const electiveGates = new Set(["elective", "department_elective", "core", "core_arts_credits", "core_civic_credits", "multi"]);
+    const fulfilled = result.numeric.filter((rule) => electiveGates.has(rule.key) && rule.status === "met");
+    if (fulfilled.length) {
+      section.append(el("p", "cgu-muted",
+        `以下分類已達學分門檻，無須為補這些學分再選修：${fulfilled.map((rule) => rule.label).join("、")}。`));
+    }
     if (recommendations.length) {
       const next = recommendations[0];
       const nextStep = next.kind === "curriculum"
@@ -845,6 +1147,12 @@
         anchor.target = "_blank";
         anchor.rel = "noopener noreferrer";
         row.append(anchor, el("small", "", ` ・${item.label}${item.credits != null ? ` ・${item.credits} 學分` : ""}`));
+        if (item.fit) {
+          const unit = item.unit || result.numeric.find((rule) => rule.key === item.gapKey)?.unit || "學分";
+          const label = unit === "領域" ? "可補一個領域" : item.fit.exact ? "可剛好補足"
+            : item.fit.meets ? "可補足缺額" : `修完仍差 ${formatNumber(item.fit.distance)} ${unit}`;
+          row.append(el("small", "", ` ・${label}`));
+        }
         appendSource(row, item.source);
         if (item.notes) row.append(el("p", "cgu-muted", item.notes));
         list.append(row);
@@ -888,7 +1196,7 @@
       details.append(list);
       section.append(details);
     }
-    if (!section.childNodes.length) {
+    if (!recommendations.length && !programs.length && !fulfilled.length) {
       const missing = result.numeric.some((rule) => rule.status === "missing");
       const label = missing ? "所選學期暫無可確認對應缺口的課程建議。" : "有可確認的學分缺口時，這裡會顯示相關課程。";
       section.append(el("p", "cgu-muted", label));
@@ -901,18 +1209,27 @@
     const profile = currentProfile();
     const department = state.rules.departments.find(({ id }) => String(id) === profile.departmentId);
     section.append(heading("畢業進度", department && profile.entryYear ? `${department.name}・${profile.entryYear} 入學` : ""));
+    section.append(renderTranscript(profile));
     const eligibleCandidates = candidates.filter((course) => !conflictsFor(course, candidates).length);
     const result = graduation.evaluate(state.rules, profile, eligibleCandidates, state.term);
+    courseAdvice = profile.departmentId && profile.entryYear ? { profile, result } : null;
     if (profile.departmentId && profile.entryYear) {
       if (!result.program || result.program.coverage === "missing") {
         const message = getPrograms().length > 1 ? "請選擇修業組別以套用門檻。" : "此系所與入學年度的規則資料待補。";
         section.append(el("p", "cgu-muted", message));
       }
-      const primary = result.numeric.filter((rule) => rule.key in CREDIT_FIELDS);
-      for (const [key, label] of Object.entries(CREDIT_FIELDS)) {
-        section.append(progressLine(primary.find((rule) => rule.key === key) || { label, status: "unknown" }));
+      const credits = { ...CREDIT_FIELDS };
+      if (result.numeric.some((rule) => rule.key === "department_elective")) credits.department_elective = "系內選修";
+      const primary = result.numeric.filter((rule) => rule.key in credits);
+      for (const [key, label] of Object.entries(credits)) {
+        const row = primary.find((rule) => rule.key === key) || { label, status: "unknown" };
+        section.append(progressLine(row));
+        const evidence = profile.analysis?.breakdown[key];
+        if (row.completedLowerBound == null && row.earned == null && evidence?.credits > 0) {
+          section.append(el("p", "cgu-muted", `${label}已對應至少 ${formatNumber(evidence.credits)} 學分。`));
+        }
       }
-      const domainRules = result.numeric.filter((rule) => !(rule.key in CREDIT_FIELDS));
+      const domainRules = result.numeric.filter((rule) => !(rule.key in credits));
       if (domainRules.length) {
         const details = rememberDetails("domains", "通識領域與學分");
         details.open = !state.detailsOpen.has("hide-domains");
@@ -921,8 +1238,19 @@
           else state.detailsOpen.add("hide-domains");
         });
         for (const rule of domainRules) details.append(progressLine(rule));
+        if (result.generalDomains?.length) {
+          const list = el("ul", "cgu-list");
+          for (const row of result.generalDomains) {
+            const shown = row.earned ?? row.completedLowerBound;
+            const amount = shown == null ? "待確認" : `${row.earned == null ? "已對應至少 " : ""}${formatNumber(shown)} 學分`;
+            list.append(el("li", "", `${row.label} ・${amount}`));
+          }
+          if (list.children.length) details.append(list);
+        }
         section.append(details);
       }
+      const practice = renderSpecialization(result.specializationDetails, profile);
+      if (practice) section.append(practice);
       for (const warning of result.warnings || []) section.append(el("p", "cgu-conflict-text", warning));
       if (eligibleCandidates.length !== candidates.length) {
         section.append(el("p", "cgu-muted", "排除衝堂後，才會把相關課程計入學分試算。"));
@@ -952,7 +1280,9 @@
       section.append(renderRecommendations(result));
     }
     section.append(renderProfile(profile));
-    section.append(el("p", "cgu-muted", "畢業審核以系辦與教務處為準。"));
+    const source = state.rules.source?.kind === "local_sqlite" ? "規則來源為 SQLite 匯出。"
+      : state.rules.source?.kind === "phpmyadmin_json" ? "規則來源為課程資料庫匯出。" : "";
+    section.append(el("p", "cgu-muted", `${source}畢業審核以系辦與教務處為準。`));
     return section;
   }
 
@@ -964,9 +1294,11 @@
     const top = el("div", "cgu-title");
     top.append(el("h2", "", "選課輔助"), button("收合", "cgu-close", () => setPanelOpen(false)));
     const candidates = coursesInTerm();
-    panel.replaceChildren(el("span", "cgu-tab", "腳本加上的部分"), top, renderTimetable(candidates));
+    panel.replaceChildren(el("span", "cgu-tab", "腳本加上的部分"), top);
+    if (!isGrade()) panel.append(renderTimetable(candidates));
     if (state.rules && graduation) panel.append(renderGraduation(candidates));
     else {
+      panel.append(renderTranscript());
       panel.append(el("p", "cgu-muted", state.rulesError || (graduation ? "正在讀取畢業規則…" : "畢業規則模組尚未載入。")));
       if (state.rulesError && graduation) {
         const label = el("label", "", "匯入本機 rules.json");
@@ -984,9 +1316,9 @@
               // The loaded rules remain active for this tab if storage is full.
             }
           } catch (_) {
-            state.rulesError = "無法匯入規則。請選擇由 SQLite 匯出的 rules.json。";
+            state.rulesError = "無法匯入規則。請選擇課程資料庫匯出的 rules.json。";
           }
-          renderPanel();
+          refresh();
         });
         label.append(input);
         panel.append(label);
@@ -1019,17 +1351,25 @@
         state.rulesError = `無法從 GitHub Raw 載入畢業規則（${error.message}）。`;
       }
     }
-    renderPanel();
+    refresh(false);
   }
 
   function boot() {
     if (!isSupportedPage() || document.getElementById("cgu-overlay-style")) return;
     restore();
+    readSavedTranscript();
     injectStyle();
     createShell();
     renderPanel();
     updatePage();
     void loadRules();
+    if (typeof GM_addValueChangeListener === "function") {
+      GM_addValueChangeListener(TRANSCRIPT_KEY, (_name, _oldValue, _newValue, remote) => {
+        if (!remote) return;
+        readSavedTranscript();
+        refresh(false);
+      });
+    }
     let pending;
     new MutationObserver((mutations) => {
       if (mutations.every(({ target }) => panel.contains(target))) return;

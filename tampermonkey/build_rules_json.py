@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export the existing CGU SQLite data for the Tampermonkey browser overlay."""
+"""Build the browser overlay's rules from the local CGU SQLite database."""
 
 from __future__ import annotations
 
@@ -7,12 +7,15 @@ import argparse
 import json
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 
 DIRECTORY = Path(__file__).resolve().parent
-DEFAULT_DB = DIRECTORY.parent / "cgu_courses.db"
+REPOSITORY = DIRECTORY.parent
+PREFERRED_DB = REPOSITORY / "cgu_courses_mysql" / "cgu_courses.db"
+DEFAULT_DB = PREFERRED_DB if PREFERRED_DB.is_file() else REPOSITORY / "cgu_courses.db"
 DEFAULT_OUTPUT = DIRECTORY / "data" / "rules.json"
 
 GENERAL_LABELS = {
@@ -594,12 +597,17 @@ def export(db_path: Path, output_path: Path) -> None:
     db_path = db_path.resolve(strict=True)
     output_path = output_path.resolve()
     if db_path == output_path:
-        raise ValueError("輸出路徑必須與 SQLite 資料庫路徑不同")
-    with sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True) as con:
+        raise ValueError("規則輸出路徑必須與來源資料路徑不同")
+    source = {"kind": "local_sqlite"}
+    if db_path.is_relative_to(REPOSITORY):
+        source["path"] = db_path.relative_to(REPOSITORY).as_posix()
+    with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as con:
         con.row_factory = sqlite3.Row
+        con.execute("PRAGMA query_only = ON")
         con.execute("BEGIN")
         payload = {
             "version": 1,
+            "source": source,
             "departments": [dict(row) for row in con.execute("SELECT id, name, college FROM departments ORDER BY id")],
             "programs": build_programs(con),
             "general": build_general(con),
@@ -641,4 +649,7 @@ if __name__ == "__main__":
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="SQLite database path")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="JSON output path")
     arguments = parser.parse_args()
-    export(arguments.db, arguments.output)
+    try:
+        export(arguments.db, arguments.output)
+    except (OSError, ValueError, OverflowError, sqlite3.Error) as error:
+        parser.exit(2, f"{error}\n")

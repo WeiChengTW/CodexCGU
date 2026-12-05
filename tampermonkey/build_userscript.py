@@ -16,7 +16,7 @@ def main() -> None:
         raise ValueError("overlay.js is missing the userscript metadata")
     modules = [
         (DIRECTORY / name).read_text(encoding="utf-8").strip()
-        for name in ("schedule.js", "graduation.js")
+        for name in ("schedule.js", "graduation.js", "transcript.js")
     ]
     # Modules export to this bundle's lexical global, not the catalog page.
     body = ["(function (globalThis) {", *modules, overlay.strip(), "})(Object.create(null));"]

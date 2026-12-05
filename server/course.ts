@@ -1,4 +1,5 @@
 import type { CourseSection } from '../src/sync-types.ts'
+import { normalizeCourseCode, normalizeCourseName, normalizeProvider } from '../src/lib/course-identity.ts'
 
 // iCGU 課程查詢頁 (/course) 背後的公開 API，不需登入
 const api = 'https://catalog.cgu.edu.tw/IsService/api/Course'
@@ -52,33 +53,39 @@ export async function sectionById(sectionId: string): Promise<CourseSection> {
   return toSection(row)
 }
 
-const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, '')
+type SectionCriteria = { codes?: string[]; providers?: string[] }
 
 // 科目表與開課名稱常有出入（「普通物理(2)」vs「普通物理學(2)」）：
 // 先找完全相同；沒有就用去掉編號的課名查，留下開頭相同、編號也相同的課，並標示為相近
-export function matchSections(name: string, found: CourseSection[]) {
-  const target = normalize(name)
-  const exact = found.filter((section) => normalize(section.name) === target)
+export function matchSections(name: string, found: CourseSection[], criteria: SectionCriteria = {}) {
+  if (criteria.codes?.length) {
+    const codes = new Set(criteria.codes.map(normalizeCourseCode))
+    return { sections: found.filter((section) => codes.has(normalizeCourseCode(section.code))), approximate: false }
+  }
+  const providers = new Set(criteria.providers?.map(normalizeProvider))
+  const eligible = providers.size ? found.filter((section) => providers.has(normalizeProvider(section.department))) : found
+  const target = normalizeCourseName(name)
+  const exact = eligible.filter((section) => normalizeCourseName(section.name) === target)
   if (exact.length) return { sections: exact, approximate: false }
   const base = target.replace(/\(\d+\)$/, '')
   const suffix = /\(\d+\)$/.exec(target)?.[0] ?? ''
-  const near = found.filter((section) => {
-    const candidate = normalize(section.name)
+  const near = eligible.filter((section) => {
+    const candidate = normalizeCourseName(section.name)
     return candidate.startsWith(base) && candidate.endsWith(suffix)
   })
   return { sections: near, approximate: near.length > 0 }
 }
 
 // 選課建議用：查最新開放查詢的學期；沒開就再查前一個正規學期（不含暑修），供安排下學期參考
-export async function sectionsByName(name: string) {
+export async function sectionsByName(name: string, criteria: SectionCriteria = {}) {
   if (!name.trim() || name.length > 60) throw new CourseError('課程名稱格式不正確。')
   const semesters = rows(await get('GetSemester')).filter((row) => row.SEARCHCOURSE === '1' && row.ACADMICTERM !== '3').slice(0, 2)
   if (!semesters.length) throw new CourseError('校方目前沒有開放查詢的學期。')
   const latestTerm = `${semesters[0].ACADMICYEAR}-${semesters[0].ACADMICTERM}`
-  const base = normalize(name).replace(/\(\d+\)$/, '')
+  const base = name.normalize('NFKC').replace(/\s+/g, '').replace(/\([一二\d]+\)$/, '')
   for (const semester of semesters) {
     const found = rows(await get(`GetCourseSections?termid=${number(semester.TERMID)}&cName=${encodeURIComponent(base)}`)).map(toSection)
-    const match = matchSections(name, found)
+    const match = matchSections(name, found, criteria)
     if (match.sections.length) return { term: `${semester.ACADMICYEAR}-${semester.ACADMICTERM}`, latestTerm, ...match }
   }
   return { term: latestTerm, latestTerm, sections: [] as CourseSection[], approximate: false }

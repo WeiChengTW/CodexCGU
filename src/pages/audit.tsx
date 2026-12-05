@@ -121,7 +121,7 @@ export default function Audit({ name }: { name: string }) {
                                 <thead><tr><th scope="col">學期</th><th scope="col">課程</th><th scope="col">採計</th><th scope="col">說明</th></tr></thead>
                                 <tbody>
                                   {bucket.items.map((item, index) => (
-                                    <tr key={index} className={item.overflow ? 'is-overflow' : item.status === 'in_progress' ? 'is-current' : undefined}>
+                                    <tr key={`${item.term}-${item.name}-${index}`} className={item.overflow ? 'is-overflow' : item.status === 'in_progress' ? 'is-current' : undefined}>
                                       <td className="bucket-term">{item.term}</td>
                                       <th scope="row">{courseLink(item.name, item.sectionId ? { section: item.sectionId } : { name: item.name })}</th>
                                       <td className="bucket-credits">{item.overflow ? <s>{item.credits}</s> : item.credits}</td>
@@ -134,7 +134,7 @@ export default function Audit({ name }: { name: string }) {
                                   {missing.map((course) => (
                                     <tr key={course.name} className="is-missing">
                                       <td className="bucket-term">大{course.gradeYear}{course.semester}</td>
-                                      <th scope="row">{courseLink(course.name, { name: course.name })}</th>
+                                      <th scope="row">{courseLink(course.name, course)}</th>
                                       <td className="bucket-credits">{course.credits}</td>
                                       <td><span className="tag tag-overflow">尚未修</span></td>
                                     </tr>
@@ -212,13 +212,13 @@ export default function Audit({ name }: { name: string }) {
                 {audit.missingRequired.length > 0 && (
                   <div className="suggest-group">
                     <h3>先修完必修</h3>
-                    <ul>{audit.missingRequired.map((course) => <li key={course.name}>{courseLink(course.name, { name: course.name })}<small>{course.credits} 學分・大{course.gradeYear}{course.semester}</small></li>)}</ul>
+                    <ul>{audit.missingRequired.map((course) => <li key={`${course.name}-${course.gradeYear}-${course.semester}`}>{courseLink(course.name, course)}<small>{course.credits} 學分・大{course.gradeYear}{course.semester}</small></li>)}</ul>
                   </div>
                 )}
                 {audit.suggestions.map((group) => (
                   <div className="suggest-group" key={group.label}>
                     <h3>{group.label}{group.remaining ? <small>還缺 {group.remaining} 學分</small> : null}</h3>
-                    <ul>{group.courses.map((course) => <li key={course.name}>{courseLink(course.name, { name: course.name })}<small>{course.credits ? `${course.credits} 學分` : ''}{course.note ? `・${course.note}` : ''}</small></li>)}</ul>
+                    <ul>{group.courses.map((course) => <li key={course.name}>{courseLink(course.name, course)}<small>{course.credits ? `${course.credits} 學分` : ''}{course.note ? `・${course.note}` : ''}</small></li>)}</ul>
                   </div>
                 ))}
                 <p className="audit-note">建議課程來自科目表；點課名可查本學期是否開課與詳細資料（資料來自 iCGU）。</p>

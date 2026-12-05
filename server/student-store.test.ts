@@ -9,6 +9,7 @@ import test, { type TestContext } from 'node:test'
 import { createSyncMiddleware } from './cgu-sync.ts'
 import { auditSavedStudent } from './audit.ts'
 import { saveStudentImport, studentByNumber } from './student-store.ts'
+import type { AuditResult, CourseRecord } from '../src/sync-types.ts'
 
 function call(middleware: ReturnType<typeof createSyncMiddleware>, url: string, method = 'GET', cookie = '') {
   return new Promise<{ status: number; body: Record<string, unknown>; cookie: string }>((resolve, reject) => {
@@ -46,6 +47,37 @@ function temporaryStudentDirectory(t: TestContext) {
   return join(directory, 'student-records.sqlite')
 }
 
+function historyRow(grade: { term: string; code: string; courseName: string; credits: number }, provider: string, sectionId = 'TST01'): CourseRecord {
+  return { ...grade, provider, sectionId, instructor: '', time: '', grade: '', enrollmentStatus: '' }
+}
+
+test('audit returns course identities and only removes duplicate subjects from the plan', async (t) => {
+  temporaryStudentDirectory(t)
+  const token = 'd'.repeat(64)
+  const record: CourseRecord = {
+    term: '114-1', sectionId: 'RS001', code: 'RS3015', courseName: '校外實習',
+    provider: '醫放系', credits: 0, instructor: '', time: '', grade: '', enrollmentStatus: '',
+  }
+  const grades = [{ term: record.term, code: record.code, courseName: record.courseName, score: '90', passed: true, credits: 4, note: '' }]
+  assert.equal(saveStudentImport({ id: 'internships', number: 'B1200000', name: '合成學生', grades, records: [record] },
+    { entryYear: 112, departmentId: 20, honors: false }, token, auditSavedStudent), true)
+  const plan = [
+    { sectionId: 'RS002', code: 'RS3015', name: '校外實習', credits: 0, provider: '醫放系' },
+    { sectionId: 'CE001', code: 'CE4042', name: '校外實習', credits: 4, provider: '化材系' },
+    { sectionId: 'CE002', code: 'CE4042', name: '校外實習', credits: 4, provider: '化材系' },
+  ]
+  const response = await call(createSyncMiddleware(), `/api/audit?current=1&plan=${encodeURIComponent(JSON.stringify(plan))}`, 'GET', `cgu_user=${token}`)
+  assert.equal(response.status, 200)
+  const audit = response.body as unknown as AuditResult
+  assert.deepEqual(audit.history.map(({ code, provider, status }) => [code, provider, status]), [['RS3015', '醫放系', 'passed']])
+  assert.deepEqual(audit.buckets.find(({ key }) => key === 'required')?.items.map(({ sectionId }) => sectionId), ['RS001'])
+  assert.ok(!audit.missingRequired.some(({ name }) => name === '校外實習'))
+  const external = audit.buckets.find(({ key }) => key === 'external')
+  assert.equal(external?.counted, 4)
+  assert.equal(external?.items.length, 1)
+  assert.equal(audit.overflow.length, 0)
+})
+
 test('a saved account requires iCGU login after logout, while keeping credit details', async (t) => {
   const path = temporaryStudentDirectory(t)
   const token = 'a'.repeat(64)
@@ -53,7 +85,7 @@ test('a saved account requires iCGU login after logout, while keeping credit det
   const profile = { entryYear: 112, departmentId: 4, honors: false }
   const grades = [{ term: '112-1', code: 'TEST101', courseName: '離散數學', score: '90', passed: true, credits: 3, note: '' }]
   assert.equal(saveStudentImport({
-    id: 'confirmed', number: 'B1200000', name: '合成學生', records: [], grades,
+    id: 'confirmed', number: 'B1200000', name: '合成學生', records: [historyRow(grades[0], '資工系')], grades,
   }, profile, token, auditSavedStudent), true)
 
   const restarted = createSyncMiddleware()
@@ -88,8 +120,8 @@ test('the profile form offers entry years available for each department', async 
 
 test('audit and plan use the saved entry year even when the course term and request specify another year', async (t) => {
   temporaryStudentDirectory(t)
-  const grades = [{ term: '115-1', code: 'AI100', courseName: '人工智慧語言與產業應用', score: '90', passed: true, credits: 3, note: '' }]
-  const data = { id: 'first', number: 'B1200000', name: '合成學生', records: [], grades }
+  const grades = [{ term: '115-1', code: 'MC1016', courseName: '人工智慧語言與產業應用', score: '90', passed: true, credits: 3, note: '' }]
+  const data = { id: 'first', number: 'B1200000', name: '合成學生', records: [historyRow(grades[0], '管理學院')], grades }
   const middleware = createSyncMiddleware()
   for (const [entryYear, elective, multi, core] of [[112, 48, 11, 'core_arts'], [114, 55, 9, 'core']] as const) {
     const token = String(entryYear)[2].repeat(64)
@@ -111,7 +143,7 @@ test('saves each authenticated student separately and retains their last complet
   const tokenA = 'a'.repeat(64)
   const tokenB = 'b'.repeat(64)
   const grade = { term: '112-1', code: 'TEST101', courseName: '離散數學', score: '90', passed: true, credits: 3, note: '' }
-  const first = { id: 'first', number: 'B1200000', name: '合成甲', records: [], grades: [grade] }
+  const first = { id: 'first', number: 'B1200000', name: '合成甲', records: [historyRow(grade, '資工系')], grades: [grade] }
   const other = { id: 'other', number: 'B1200001', name: '合成乙', records: [], grades: [] }
   assert.equal(saveStudentImport(first, profile, tokenA, auditSavedStudent), true)
   assert.equal(saveStudentImport(other, { ...profile, honors: true }, tokenB, auditSavedStudent), true)

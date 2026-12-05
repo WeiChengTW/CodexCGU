@@ -1,5 +1,6 @@
 import type { Locator, Page } from 'playwright'
 import type { GradeRecord, StudentProfile } from '../src/sync-types.ts'
+import { normalizeProvider } from '../src/lib/course-identity.ts'
 
 export class HistoryError extends Error {}
 
@@ -63,17 +64,6 @@ export function isTermInRange(term: string, entryYear?: number): boolean {
   return entryYear === undefined || Number(term.slice(0, 3)) >= entryYear
 }
 
-const departmentAliases: Readonly<Record<string, string>> = {
-  資工系: '資訊工程學系',
-  資管系: '資訊管理學系',
-  工商系: '工商管理學系',
-  醫放系: '醫學影像暨放射科學系',
-  電機系: '電機工程學系',
-  電子系: '電子工程學系',
-  機械系: '機械工程學系',
-  化材系: '化工與材料工程學系',
-}
-
 // 校方學籍欄格式：「資工系12級甲班 B1200000 姓名」
 function studentLabel(labels: string[]) {
   const matches = new Set(labels.map((label) => label.normalize('NFKC').replace(/\s+/g, ' ').trim()).filter((label) =>
@@ -100,9 +90,9 @@ export function parseStudentDetails(labels: string[], options: StudentIdentityOp
 
   const [, department, cohort] = match
   const entryYear = cohort.length === 2 ? 100 + Number(cohort) : Number(cohort)
-  const name = departmentAliases[department] ?? department
+  const name = normalizeProvider(department)
   const matchingDepartments = options.departments.filter((item) =>
-    item.name === name || item.name.replace(/學系$/, '系') === name)
+    normalizeProvider(item.name) === name)
   return {
     ...(options.years.includes(entryYear) ? { entryYear } : {}),
     ...(matchingDepartments.length === 1 ? { departmentId: matchingDepartments[0].id } : {}),

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ExternalLink, X } from 'lucide-react'
 import type { CourseSection } from '../sync-types.ts'
 
-export type CourseTarget = { section: string } | { name: string }
+export type CourseTarget = { section: string } | { name: string; codes?: string[]; providers?: string[] }
 
 type Loaded =
   | { kind: 'loading' }
@@ -16,7 +16,11 @@ const syllabus: [keyof CourseSection, string][] = [
 ]
 
 async function load(target: CourseTarget): Promise<Loaded> {
-  const query = 'section' in target ? `section=${encodeURIComponent(target.section)}` : `name=${encodeURIComponent(target.name)}`
+  const query = 'section' in target ? new URLSearchParams({ section: target.section }) : new URLSearchParams({ name: target.name })
+  if ('name' in target) {
+    for (const code of target.codes ?? []) query.append('code', code)
+    for (const provider of target.providers ?? []) query.append('provider', provider)
+  }
   const response = await fetch(`/api/course?${query}`)
   const data = await response.json()
   if (!response.ok) return { kind: 'error', message: data.error ?? '無法載入課程資料。' }

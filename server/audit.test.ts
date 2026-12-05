@@ -40,6 +40,145 @@ const rules: Rules = {
 const course = (name: string, credits: number, status: AuditCourse['status'] = 'passed', term = '113-1'): AuditCourse =>
   ({ term, code: name.startsWith('批判') ? 'HN0001' : 'XX0000', name, credits, status })
 
+test('an outside internship does not complete the same-named radiology requirement', () => {
+  const db = new DatabaseSync('cgu_courses.db', { readOnly: true })
+  try {
+    const rules = loadRules(db, { entryYear: 112, departmentId: 20, honors: false })
+    const chemicalInternship = { ...course('校外實習', 4), code: 'CE4042', provider: '化材系' }
+    const audit = buildAudit(rules, [chemicalInternship], false)
+    assert.equal(audit.buckets.find(({ key }) => key === 'external')?.counted, 4)
+    assert.equal(audit.buckets.find(({ key }) => key === 'required')?.counted, 0)
+    assert.ok(audit.missingRequired.some(({ name }) => name === '校外實習'))
+    const ambiguous = { ...chemicalInternship, provider: '', code: '' }
+    const needsCheck = buildAudit(rules, [ambiguous], false)
+    assert.deepEqual(needsCheck.unclassified, [ambiguous])
+    assert.ok(needsCheck.missingRequired.some(({ name }) => name === '校外實習'))
+  } finally {
+    db.close()
+  }
+})
+
+test('mechanical engineering checks both required PE terms for each grade', () => {
+  const db = new DatabaseSync('cgu_courses.db', { readOnly: true })
+  try {
+    const rules = loadRules(db, { entryYear: 112, departmentId: 2, honors: true })
+    const records = ['112-1', '112-2', '113-1', '113-2'].map((term, index) => ({
+      ...course(`體育大${index < 2 ? '一' : '二'}(${index % 2 + 1})`, 0, 'passed', term),
+      code: ['SP1001', 'SP1002', 'SP2003', 'SP2004'][index], provider: '機械系',
+    }))
+    const missingPE = (courses: AuditCourse[]) => buildAudit(rules, courses, false).missingRequired
+      .filter(({ name }) => name.startsWith('體育')).map(({ name }) => name)
+    assert.deepEqual(missingPE(records), [])
+    assert.deepEqual(missingPE(records.slice(0, 3)), ['體育(二)'])
+    assert.deepEqual(missingPE(records.map((item, index) => index === 0 ? { ...item, status: 'failed' } : item)), ['體育(一)'])
+    assert.deepEqual(missingPE(records.map((item, index) => index === 1 ? { ...item, term: '114-2' } : item)), [])
+    assert.deepEqual(missingPE(records.map((item, index) => index === 3 ? { ...records[1], term: item.term } : item)), ['體育(二)'])
+  } finally {
+    db.close()
+  }
+})
+
+test('112 honors recommends every eligible advanced course and tracks the mechanical internship once', () => {
+  const db = new DatabaseSync('cgu_courses.db', { readOnly: true })
+  try {
+    const profile = { entryYear: 112, departmentId: 2, honors: true }
+    const rules = loadRules(db, profile)
+    const suggestions = buildAudit(rules, [], false).suggestions.find(({ label }) => label === '榮譽學程：進階專業')
+    assert.equal(suggestions?.courses.length, 11)
+    assert.ok(suggestions?.courses.some(({ name }) => name === '校外實習'))
+    assert.ok(!loadRules(db, { ...profile, entryYear: 113 }).honors.has('校外實習'))
+    const internship = { ...course('校外實習', 4, 'in_progress', '115-1'), code: 'ME4861', provider: '機械系' }
+    const honors = (result: ReturnType<typeof buildAudit>) => result.buckets.find(({ key }) => key === 'honors_advanced')
+    assert.equal(honors(buildAudit(rules, [internship], false))?.counted, 0)
+    const projected = buildAudit(rules, [internship], true)
+    assert.equal(honors(projected)?.inProgress, 3)
+    assert.equal(honors(projected)?.items[0]?.name, '校外實習')
+    assert.equal(projected.graduation.counted, 4)
+    assert.equal(projected.buckets.find(({ key }) => key === 'elective')?.counted, 4)
+    assert.equal(honors(buildAudit(rules, [{ ...internship, code: 'CE4042', provider: '化材系' }], true))?.counted, 0)
+    assert.equal(honors(buildAudit(rules, [{ ...internship, code: 'HN9999', provider: '化材系' }], true))?.counted, 0)
+    const renamed = buildAudit(rules, [{ ...internship, name: '機械系校外實習' }], true)
+    assert.equal(honors(renamed)?.counted, 3)
+    assert.equal(renamed.buckets.find(({ key }) => key === 'elective')?.counted, 4)
+  } finally {
+    db.close()
+  }
+})
+
+test('schoolwide introductory AI earns one multi credit when each department offers the shared subject', () => {
+  const db = new DatabaseSync('cgu_courses.db', { readOnly: true })
+  try {
+    const rules = loadRules(db, { entryYear: 112, departmentId: 2, honors: true })
+    const ai = { ...course('人工智慧概論', 1, 'passed', '112-1'), code: 'GI1001', provider: '機械系' }
+    const others = [...rules.general.values()].filter(({ category, credits }) => category.startsWith('multi_') && credits === 2).slice(0, 5)
+      .map(({ name, credits }, index) => ({ ...course(name, credits), code: `GD000${index}`, provider: '通識中心' }))
+    const audit = buildAudit(rules, [...others, ai], false)
+    const multi = audit.buckets.find(({ key }) => key === 'multi')
+    assert.equal(multi?.counted, 11)
+    assert.equal(multi?.remaining, 0)
+    assert.ok(audit.multiDomains.taken.includes('運算思維'))
+    assert.deepEqual(audit.unclassified, [])
+    const wrongCode = buildAudit(rules, [{ ...ai, code: 'ME9999' }], false)
+    assert.equal(wrongCode.buckets.find(({ key }) => key === 'multi')?.counted, 0)
+  } finally {
+    db.close()
+  }
+})
+
+test('mechanical 112 does not count the same-named graduate seminar as an undergraduate elective', () => {
+  const db = new DatabaseSync('cgu_courses.db', { readOnly: true })
+  try {
+    const rules = loadRules(db, { entryYear: 112, departmentId: 2, honors: false })
+    const graduateSeminar = { ...course('學報討論(1)', 2, 'passed', '115-1'), code: 'MEM031', provider: '機械系碩士班' }
+    const audit = buildAudit(rules, [graduateSeminar], false)
+    assert.equal(audit.buckets.find(({ key }) => key === 'elective')?.counted, 0)
+    assert.deepEqual(audit.unclassified, [graduateSeminar])
+  } finally {
+    db.close()
+  }
+})
+
+test('outside elective identity accepts a verified code without a provider and rejects an unknown code', () => {
+  const db = new DatabaseSync('cgu_courses.db', { readOnly: true })
+  try {
+    const rules = loadRules(db, { entryYear: 112, departmentId: 2, honors: false })
+    const chemical = { ...course('校外實習', 4), code: 'CE4042', provider: '' }
+    const unknown = { ...chemical, code: 'CE9999', provider: '化材系' }
+    assert.equal(buildAudit(rules, [chemical], false).buckets.find(({ key }) => key === 'elective')?.counted, 4)
+    assert.equal(buildAudit(rules, [unknown], false).unclassified.length, 1)
+  } finally {
+    db.close()
+  }
+})
+
+test('mechanical 112 counts listed subjects with verified shared codes and eligible college electives', () => {
+  const db = new DatabaseSync('cgu_courses.db', { readOnly: true })
+  try {
+    const rules = loadRules(db, { entryYear: 112, departmentId: 2, honors: true })
+    const courses = [
+      ...['電腦機械製圖', '熱力學(2)', '高分子材料與加工', '電子封裝概論', '自動控制(2)']
+        .map((name) => ({ ...course(name, 3), provider: '機械系' })),
+      { ...course('有機材料及其光電製程', 3), code: 'ECM301', provider: '工學院' },
+      { ...course('經濟學(1)', 3), code: 'MC1002', provider: '管理學院' },
+      ...[['MEM080', '數值分析'], ['MEM291', '塑膠模具工程'], ['MEM710', '燃燒學'], ['MMM019', '骨科實驗力學']]
+        .map(([code, name]) => ({ ...course(name, 3, 'in_progress', '115-1'), code, provider: '機械系碩士班' })),
+      { ...course('校外實習', 4, 'in_progress', '115-1'), code: 'ME4861', provider: '機械系' },
+      { ...course('學報討論(1)', 2, 'in_progress', '115-1'), code: 'MEM031', provider: '機械系碩士班' },
+    ]
+    const earned = buildAudit(rules, courses, false)
+    assert.equal(earned.buckets.find(({ key }) => key === 'elective')?.counted, 21)
+    const audit = buildAudit(rules, courses, true)
+    const elective = audit.buckets.find(({ key }) => key === 'elective')
+    assert.equal(elective?.counted, 34)
+    assert.equal(elective?.remaining, 0)
+    assert.deepEqual(elective?.ownElective, { required: 18, counted: 28, remaining: 0, label: '系定專業選修' })
+    assert.ok(elective?.items.some(({ name, credits }) => name === '校外實習' && credits === 4))
+    assert.deepEqual(audit.unclassified.map(({ code }) => code), ['MEM031'])
+  } finally {
+    db.close()
+  }
+})
+
 test('caps each bucket, spills into free credits, then reports overflow', () => {
   const result = buildAudit(rules, [
     course('必修甲', 3), course('選修甲', 3), course('選修乙', 3), course('選修丙', 3), course('基礎英文(A)', 2), course('體育大一(1)', 0),
@@ -128,16 +267,17 @@ test('information management uses its curriculum credits and waives one multi cr
       assert.equal(rules.caps.required, 61, String(entryYear))
       assert.equal(rules.caps.elective, entryYear < 114 ? 39 : 43, String(entryYear))
       assert.equal(rules.caps.free, 0, String(entryYear))
-      const completed = [course('人工智慧語言與產業應用', 3)]
+      const sharedAI = { ...course('人工智慧語言與產業應用', 3), code: 'MC1016', provider: '管理學院' }
+      const completed = [sharedAI]
       const waived = buildAudit(rules, completed, false)
       const multi = waived.buckets.find(({ key }) => key === 'multi')
       assert.equal(multi?.counted, 1)
       assert.match(multi?.items[0].note ?? '', /抵免/)
       assert.equal(waived.graduation.counted, 3)
       assert.deepEqual(waived.multiDomains.taken, ['運算思維'])
-      assert.equal(buildAudit(rules, [course('人工智慧語言與產業應用', 3, 'failed')], false).buckets
+      assert.equal(buildAudit(rules, [{ ...sharedAI, status: 'failed' }], false).buckets
         .find(({ key }) => key === 'multi')?.counted, 0)
-      assert.equal(buildAudit(rules, [...completed, course('人工智慧概論', 1)], false).buckets
+      assert.equal(buildAudit(rules, [...completed, { ...course('人工智慧概論', 1), code: 'GI1001', provider: '資管系' }], false).buckets
         .find(({ key }) => key === 'multi')?.counted, 1)
       if (entryYear >= 114) {
         assert.equal(rules.caps.core, 9)
@@ -170,7 +310,7 @@ test('business management applies its AI waiver and recognizes verified outside 
       const rules = loadRules(db, { entryYear, departmentId: 8, honors: false })
       assert.equal(rules.graduationCredits, 128)
       assert.deepEqual([rules.caps.required, rules.caps.elective, rules.caps.external, rules.caps.free], [required, elective, external, 0])
-      const courses = [course('人工智慧語言與產業應用', 3), ...outside]
+      const courses = [{ ...course('人工智慧語言與產業應用', 3), code: 'MC1016', provider: '管理學院' }, ...outside]
       const earned = buildAudit(rules, courses, false)
       assert.deepEqual(earned.buckets.find(({ key }) => key === 'elective')?.ownElective, {
         counted: 0, required: elective - external, remaining: elective - external,
@@ -184,14 +324,14 @@ test('business management applies its AI waiver and recognizes verified outside 
       assert.equal(projected.buckets.find(({ key }) => key === 'elective')?.counted, 8)
       assert.equal(projected.graduation.counted, 11)
       assert.deepEqual(projected.unclassified, [])
-      assert.equal(buildAudit(rules, [...courses, course('人工智慧概論', 1)], true).buckets
+      assert.equal(buildAudit(rules, [...courses, { ...course('人工智慧概論', 1), code: 'GI1001', provider: '工商系' }], true).buckets
         .find(({ key }) => key === 'multi')?.counted, 1)
       const capped = buildAudit({
         ...rules, otherDept: new Set(rules.otherDept).add('其他已通過的他系選修'),
-      }, [course('其他已通過的他系選修', external - 2, 'passed', '112-1'), ...outside], true)
+      }, [{ ...course('其他已通過的他系選修', external - 2, 'passed', '112-1'), code: '' }, ...outside], true)
       assert.equal(capped.buckets.find(({ key }) => key === 'external')?.counted, external)
       assert.equal(capped.overflow.reduce((sum, item) => sum + item.credits, 0), 6)
-      const own = buildAudit(rules, [course('平台策略', 3), ...outside], true)
+      const own = buildAudit(rules, [{ ...course('平台策略', 3), code: 'MC3002', provider: '管理學院' }, ...outside], true)
       assert.equal(own.buckets.find(({ key }) => key === 'elective')?.ownElective?.counted, 3)
       const availableOwnCredits = buildAudit({
         ...rules,
@@ -243,7 +383,9 @@ test('medical imaging 112 recognizes separate lectures and labs as required cred
         course(`${name}(1)`, 2), course(`${name}(2)`, 2), course(`${name}實驗`, 1),
       ]),
     ]
-    const audit = buildAudit(rules, courses, false)
+    const audit = buildAudit(rules, courses.map((item) => ({
+      ...item, code: rules.dept.get(normalizeName(item.name))?.codes?.[0] ?? item.code,
+    })), false)
     const required = audit.buckets.find(({ key }) => key === 'required')
     assert.equal(rules.caps.required, 97)
     assert.equal(rules.caps.external, 4)
@@ -252,8 +394,10 @@ test('medical imaging 112 recognizes separate lectures and labs as required cred
     assert.deepEqual(audit.overflow, [])
     assert.ok(audit.missingRequired.some(({ name }) => name === '書報討論'))
     assert.ok(audit.missingRequired.every(({ name }) => !name.includes('含實驗')))
-    const missingLab = buildAudit(rules, courses.map((item) =>
-      item.name === '普通物理學實驗(2)' ? { ...item, status: 'failed' } : item), false)
+    const missingLab = buildAudit(rules, courses.map((item) => ({
+      ...item, code: rules.dept.get(normalizeName(item.name))?.codes?.[0] ?? item.code,
+      status: item.name === '普通物理學實驗(2)' ? 'failed' : item.status,
+    })), false)
     assert.equal(missingLab.buckets.find(({ key }) => key === 'required')?.counted, 41)
     assert.ok(missingLab.missingRequired.some(({ name }) => name === '普通物理學實驗(2)'))
     assert.ok(!missingLab.missingRequired.some(({ name }) => name === '普通物理學(2)'))

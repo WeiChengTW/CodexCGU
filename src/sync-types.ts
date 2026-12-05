@@ -29,18 +29,20 @@ export type SyncState = {
   importedFromYear?: number
 }
 export type AuditBucketKey = 'required' | 'elective' | 'external' | 'english' | 'core_arts' | 'core_civic' | 'core' | 'whole_person' | 'multi' | 'honors_advanced' | 'free'
-export type AuditCourse = { term: string; code: string; name: string; credits: number; status: 'passed' | 'failed' | 'in_progress'; transfer?: boolean; sectionId?: string }
+export type AuditCourse = { term: string; code: string; name: string; credits: number; status: 'passed' | 'failed' | 'in_progress'; provider?: string; transfer?: boolean; sectionId?: string }
 export type AuditBucketItem = { term: string; name: string; credits: number; status: AuditCourse['status']; note: string; overflow: boolean; sectionId: string }
+export type AuditCourseOption = { name: string; credits: number; codes?: string[]; providers?: string[] }
 export type AuditResult = {
-  profile: StudentProfile & { departmentName: string; departmentShort: string }
+  profile: StudentProfile & { departmentName: string }
   includeCurrent: boolean
   currentTerm: string | null
+  history: AuditCourse[]
   graduation: { required: number; counted: number; inProgress: number }
   buckets: {
     key: AuditBucketKey; label: string; required: number; counted: number; inProgress: number; remaining: number
-    pendingRequirement?: string; ownElective?: { counted: number; required: number; remaining: number }; items: AuditBucketItem[]
+    pendingRequirement?: string; ownElective?: { counted: number; required: number; remaining: number; label?: string }; items: AuditBucketItem[]
   }[]
-  missingRequired: { name: string; credits: number; gradeYear: string; semester: string }[]
+  missingRequired: (AuditCourseOption & { gradeYear: string; semester: string })[]
   possibleMatches: { required: string; taken: string; term: string; credits: number }[]
   overflow: { term: string; name: string; credits: number; bucket: string; status: AuditCourse['status'] }[]
   unclassified: AuditCourse[]
@@ -53,7 +55,7 @@ export type AuditResult = {
     totals: { domain: string; credits: number }[]
     courses: { key: string; name: string; term: string; credits: number; options: string[]; domain: string; source: 'fixed' | 'user' | 'auto'; status: AuditCourse['status'] }[]
   }
-  suggestions: { label: string; remaining: number; courses: { name: string; credits: number; note: string }[] }[]
+  suggestions: { label: string; remaining: number; courses: (AuditCourseOption & { note: string })[] }[]
   notes: string[]
 }
 export type ProfileOptions = { departments: { id: number; name: string; years: number[] }[]; years: number[] }

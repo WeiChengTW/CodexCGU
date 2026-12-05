@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, ExternalLink, Plus, Search, TriangleAlert, X } from 'lucide-react'
 import AppHeader from '../components/AppHeader.tsx'
 import CourseDialog, { type CourseTarget } from '../components/CourseDialog.tsx'
-import type { AuditResult } from '../sync-types.ts'
+import type { AuditCourseOption, AuditResult } from '../sync-types.ts'
 import { periodEnd, periodStart, filterCourses, getConflicts, getCourseConflicts, type CourseFilters } from '../lib/schedule.ts'
+import { findCourseRecord, matchesCourseOption, sameCourse } from '../lib/course-identity.ts'
 import PlanningPanel from '../components/PlanningPanel.tsx'
 import type { Course, TimeSlot } from '../types.ts'
 
@@ -36,20 +37,12 @@ const loadPlan = () => {
   try { return JSON.parse(localStorage.getItem('cgu-plan') ?? '[]') as string[] } catch { return [] }
 }
 
-// iCGU 半形括號、規則庫全形，比對課名前統一
-const normalizeName = (name: string) => name.normalize('NFKC').replace(/\s+/g, '').replace(/台/g, '臺')
-
 export default function CourseSelector({ name }: { name?: string }) {
   const [courses, setCourses] = useState<Course[]>([])
   const [term, setTerm] = useState('')
   const [loadError, setLoadError] = useState('')
-  // 畢業檢核還缺的課：缺修必修＋各類建議，用課名對開課
-  const [needs, setNeeds] = useState<Map<string, { label: string; ownDept: boolean }>>(new Map())
-  const [ownDept, setOwnDept] = useState('')
-  const [auditLoaded, setAuditLoaded] = useState(false)
   const [baseline, setBaseline] = useState<AuditResult | null>(null)
   const [projected, setProjected] = useState<AuditResult | null>(null)
-  const [taken, setTaken] = useState<Map<string, { term: string; status: string }>>(new Map())
   const [onlyNeeded, setOnlyNeeded] = useState(false)
   const [dialog, setDialog] = useState<CourseTarget | null>(null)
 
@@ -62,20 +55,6 @@ export default function CourseSelector({ name }: { name?: string }) {
     }).catch((error: Error) => setLoadError(error.message || '無法載入開課資料。'))
     if (name === undefined) return
     fetch('/api/audit?current=1').then((response) => response.ok ? response.json() : null).then((audit: AuditResult | null) => {
-      if (!audit) return
-      const map = new Map<string, { label: string; ownDept: boolean }>()
-      for (const course of audit.missingRequired) map.set(normalizeName(course.name), { label: '缺修必修', ownDept: true })
-      for (const group of audit.suggestions) for (const course of group.courses) {
-        if (!map.has(normalizeName(course.name))) map.set(normalizeName(course.name), { label: group.label, ownDept: /^(本)?系/.test(group.label) })
-      }
-      setNeeds(map)
-      // 修過、修課中、沒過的課：加入規劃時提醒
-      const history = new Map<string, { term: string; status: string }>()
-      for (const course of audit.failed) history.set(normalizeName(course.name), { term: course.term, status: 'failed' })
-      for (const bucket of audit.buckets) for (const item of bucket.items) history.set(normalizeName(item.name), { term: item.term, status: item.status })
-      setTaken(history)
-      setOwnDept(audit.profile.departmentShort)
-      setAuditLoaded(true)
       setBaseline(audit)
     }).catch(() => {})
   }, [name])
@@ -83,16 +62,16 @@ export default function CourseSelector({ name }: { name?: string }) {
   const filterOptions = useMemo(() => getFilterOptions(courses), [courses])
   const courseById = useMemo(() => new Map(courses.map((course) => [course.id, course])), [courses])
   const getCourseById = (id: string) => courseById.get(id)
-  // 修課紀錄的開課單位名稱若對不上開課資料，就不限制系所，寧可多標
-  const deptKnown = useMemo(() => !!ownDept && courses.some((course) => course.department === ownDept), [courses, ownDept])
-  // 同名課可能是別系或研究所開的：系上的課只認本系開的班，通識類排除研究所
-  const need = (course: Course) => {
-    const found = needs.get(normalizeName(course.name))
-    if (!found || /碩士|博士/.test(course.department)) return undefined
-    return found.ownDept && deptKnown && course.department !== ownDept ? undefined : found.label
-  }
+  const auditLoaded = !!baseline
+  const needs: { option: AuditCourseOption; label: string }[] = [
+    ...baseline?.missingRequired.map((option) => ({ option, label: '缺修必修' })) ?? [],
+    ...baseline?.suggestions.flatMap(({ label, courses }) => courses.map((option) => ({ option, label }))) ?? [],
+  ]
+  const identity = (course: Course) => ({ name: course.name, code: course.code, provider: course.department })
+  const need = (course: Course) => needs.find(({ option }) => matchesCourseOption(identity(course), option))?.label
+  const taken = (course: Course) => findCourseRecord(baseline?.history ?? [], identity(course))
   const remind = (course: Course) => {
-    const record = taken.get(normalizeName(course.name))
+    const record = taken(course)
     if (!record) return undefined
     if (record.status === 'failed') return `${record.term} 未通過，這次是重修`
     if (record.status === 'in_progress') return `${record.term} 已在修，不用再選`
@@ -112,7 +91,7 @@ export default function CourseSelector({ name }: { name?: string }) {
   const conflicts = getConflicts(selectedCourses)
 
   // 規劃的課當成修課中，重算一次畢業檢核，跟目前比較
-  const planKey = JSON.stringify(selectedCourses.map(({ id, code, name, credits }) => ({ sectionId: id, code, name, credits })))
+  const planKey = JSON.stringify(selectedCourses.map((course) => ({ sectionId: course.id, ...identity(course), credits: course.credits })))
   useEffect(() => {
     if (!baseline || planKey === '[]') { setProjected(null); return }
     let domains = '{}'
@@ -208,7 +187,7 @@ export default function CourseSelector({ name }: { name?: string }) {
             <div className="catalog-time-actions">
               {name !== undefined && (
                 <button type="button" className="catalog-timetable-filter" aria-pressed={onlyNeeded} onClick={() => setOnlyNeeded((value) => !value)}>
-                  只看我需要的課{!auditLoaded ? '（畢業檢核載入中）' : needs.size ? '' : '（學分已修滿）'}
+                  只看我需要的課{!auditLoaded ? '（畢業檢核載入中）' : needs.length ? '' : '（學分已修滿）'}
                 </button>
               )}
               <button type="button" className="catalog-timetable-filter" onClick={() => {
@@ -227,9 +206,12 @@ export default function CourseSelector({ name }: { name?: string }) {
           {name !== undefined && auditLoaded && (() => {
             // ponytail: 每學期 25 學分上限寫死（校規，榮譽學程 HN 課不受限）；規則庫有這條再改讀資料庫
             const limitedCredits = selectedCourses.filter((course) => !course.code.startsWith('HN')).reduce((sum, course) => sum + course.credits, 0)
-            const plannedNames = new Set(selectedCourses.map((course) => normalizeName(course.name)))
-            const openRequired = [...new Set(courses.filter((course) => need(course) === '缺修必修' && !plannedNames.has(normalizeName(course.name))).map((course) => course.name))]
-            const repeated = selectedCourses.filter((course) => remind(course) && taken.get(normalizeName(course.name))?.status !== 'failed')
+            const openRequired = [...new Set(courses.filter((course) => need(course) === '缺修必修'
+              && !selectedCourses.some((selected) => sameCourse(identity(course), identity(selected)))).map((course) => course.name))]
+            const repeated = selectedCourses.filter((course) => {
+              const record = taken(course)
+              return record && record.status !== 'failed'
+            })
             const items = [
               limitedCredits > 25 && <li key="limit">規劃 {limitedCredits} 學分，超過每學期 25 學分上限（榮譽學程課程不計）。</li>,
               repeated.length > 0 && <li key="repeat">{repeated.map((course) => course.name).join('、')} 已修過或正在修。</li>,

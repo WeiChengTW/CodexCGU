@@ -276,7 +276,9 @@ export function createSyncMiddleware() {
       const params = new URL(request.url, 'http://local').searchParams
       try {
         const section = params.get('section')
-        return json(response, section ? await sectionById(section) : await sectionsByName(params.get('name') ?? ''))
+        return json(response, section ? await sectionById(section) : await sectionsByName(params.get('name') ?? '', {
+          codes: params.getAll('code').slice(0, 10), providers: params.getAll('provider').slice(0, 10),
+        }))
       } catch (error) {
         return json(response, { error: error instanceof CourseError ? error.message : '無法連線到校方課程查詢，請稍後再試。' }, 502)
       }
@@ -292,12 +294,12 @@ export function createSyncMiddleware() {
             overrides = Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
           }
         } catch { /* 格式錯誤就當作沒有手動指定 */ }
-        // plan：選課模擬的規劃課程 [{ name, code, credits, sectionId }]
+        // 選課模擬需保留開課單位，規則庫有些科目未登錄代號。
         let planned: AuditCourse[] = []
         try {
           const value: unknown = JSON.parse(params.get('plan') ?? '[]')
           if (Array.isArray(value)) planned = value.slice(0, 40).filter((row) => row && typeof row.name === 'string' && Number.isFinite(Number(row.credits)))
-            .map((row) => ({ term: '規劃中', code: String(row.code ?? ''), name: String(row.name).slice(0, 60), credits: Number(row.credits), status: 'in_progress' as const, sectionId: String(row.sectionId ?? '') }))
+            .map((row) => ({ term: '規劃中', code: String(row.code ?? ''), name: String(row.name).slice(0, 60), credits: Number(row.credits), status: 'in_progress' as const, sectionId: String(row.sectionId ?? ''), provider: String(row.provider ?? '') }))
         } catch { /* 格式不對就當沒有規劃 */ }
         return json(response, runAudit(user, params.get('current') === '1', overrides, planned))
       } catch (error) {
